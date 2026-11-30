@@ -2729,15 +2729,15 @@ def edit_floater_pages_panel():
     """
     label_style = {'fontSize': 12, 'marginRight': '4px'}
     ICON_OPTIONS = [
-        ('M12 5v14M5 12h14', 'Document'),
-        ('M12 2L2 7l10 5 10-5-10-5z', 'Chart'),
-        ('M2 12h20l-5-5-5-5-5 5-5 5z', 'Bar Chart'),
-        ('M12 2L2 12l10 10 10-10z', 'Pie Chart'),
-        ('M2 3h20v14H2z', 'Table'),
-        ('M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z', 'Chart Circle'),
-        ('M14 2H6c-1.1 0-1.99.9-1.99 2L4 14c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm0-3h-3V6h2V5H8V3H6v6H2v2h18V8H6z', 'Dashboard'),
-        ('M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6v-2h12v2zm0-4H6V8l6 4 6-4v6z', 'Board'),
-        ('M5 5h14v3H5zM5 9h14v5H5zM5 16h14v3H5z', 'Layers'),
+        ('M12 5v14M5 12h14', 'page.icon.document'),
+        ('M12 2L2 7l10 5 10-5-10-5z', 'page.icon.chart'),
+        ('M2 12h20l-5-5-5-5-5 5-5 5z', 'page.icon.bar_chart'),
+        ('M12 2L2 12l10 10 10-10z', 'page.icon.pie_chart'),
+        ('M2 3h20v14H2z', 'page.icon.table'),
+        ('M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z', 'page.icon.chart_circle'),
+        ('M14 2H6c-1.1 0-1.99.9-1.99 2L4 14c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm0-3h-3V6h2V5H8V3H6v6H2v2h18V8H6z', 'page.icon.dashboard'),
+        ('M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6v-2h12v2zm0-4H6V8l6 4 6-4v6z', 'page.icon.board'),
+        ('M5 5h14v3H5zM5 9h14v5H5zM5 16h14v3H5z', 'page.icon.layers'),
     ]
     return html.Div(
         id='edit-floater-pages', style={'display': 'none'},
@@ -2750,13 +2750,22 @@ def edit_floater_pages_panel():
                           placeholder=I18n.t('page.name'),
                           style={'width': '200px', 'marginRight': '6px'}),
                 html.Span(I18n.t('page.icon'), style={'marginRight': '6px'}),
-                dcc.Dropdown(
+                dcc.RadioItems(
                     id='page-icon-input',
-                    options=[{'label': label, 'value': path}
-                             for path, label in ICON_OPTIONS],
+                    options=[{
+                        'label': html.Img(
+                            src=tab_icon(path), alt=I18n.t(label_key),
+                            title=I18n.t(label_key),
+                            style={'width': '22px', 'height': '22px'}),
+                        'value': path,
+                    } for path, label_key in ICON_OPTIONS],
                     value=DEFAULT_TAB_ICON_PATH,
-                    clearable=False,
-                    style={'width': '160px', 'marginRight': '6px'}),
+                    labelStyle={'display': 'inline-flex', 'alignItems': 'center',
+                                'justifyContent': 'center', 'padding': '7px',
+                                'margin': '2px', 'border': '1px solid #ccc',
+                                'borderRadius': '5px', 'cursor': 'pointer'},
+                    style={'display': 'inline-flex', 'flexWrap': 'wrap',
+                           'maxWidth': '250px', 'verticalAlign': 'middle'}),
                 html.Button(I18n.t('page.add'), id='page-add', n_clicks=0,
                             style={'marginRight': '4px'}),
                 html.Button(I18n.t('page.edit'), id='page-rename', n_clicks=0,

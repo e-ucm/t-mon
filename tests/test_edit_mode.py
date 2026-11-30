@@ -304,6 +304,19 @@ def test_page_editor_label_depends_on_create_or_edit_context():
     assert edit_page[6]['display'] == 'inline-block'
 
 
+def test_page_icon_selector_displays_translated_icon_images():
+    panel = TMonWidget.edit_floater_pages_panel()
+    icons = [node for node in _walk(panel)
+             if isinstance(node, dcc.RadioItems)
+             and getattr(node, 'id', None) == 'page-icon-input']
+    assert len(icons) == 1
+    assert len(icons[0].options) == 9
+    assert all(option['label'].src.startswith('data:image/svg+xml;base64,')
+               for option in icons[0].options)
+    assert all(option['label'].title
+               for option in icons[0].options)
+
+
 def test_layout_choices_show_visual_previews():
     preview = TMonWidget.layout_preview('grid')
     rows = preview.children
@@ -593,7 +606,10 @@ def test_edit_mode_labels_exist_in_every_language():
         'edit.graph', 'edit.filter', 'edit.new_tab', 'edit.remove_tab',
         'edit.confirm_tab', 'edit.label.title', 'edit.label.x', 'edit.label.y',
         'edit.mode.manage', 'edit.page', 'edit.layout', 'edit.config',
-        'page.new', 'page.edit', 'visual.y',
+        'page.new', 'page.edit', 'page.icon', 'page.icon.document',
+        'page.icon.chart', 'page.icon.bar_chart', 'page.icon.pie_chart',
+        'page.icon.table', 'page.icon.chart_circle', 'page.icon.dashboard',
+        'page.icon.board', 'page.icon.layers', 'visual.y',
     ]
     for language in ('en', 'es', 'fr'):
         for key in keys:
