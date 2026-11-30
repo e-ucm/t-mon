@@ -42,6 +42,9 @@ from TMonWidgets.MultiSelector import (
 )
 from TMonWidgets.PageConfig import (
     LAYOUT_KEYS,
+    dashboard_context,
+    load_dashboard,
+    save_dashboard,
     build_document,
     import_config,
     list_saved,
@@ -843,7 +846,12 @@ def update_tab(style, config_command, stateUrl, app_path=None):
                 # Any other segment names a saved dashboard: load it and apply it.
                 name = urlValues.split("&", 1)[0].strip()
                 try:
-                    parsed = load_named(name)
+                    identity = dashboard_context(stateUrl)
+                    if identity:
+                        simlet_id, session_id, dashboard_id = identity
+                        parsed = load_dashboard(dashboard_id, simlet_id, session_id)
+                    else:
+                        parsed = load_named(name)
                 except (ValueError, OSError):
                     parsed = None
                 if isinstance(parsed, dict):
@@ -903,10 +911,14 @@ def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context,
                     if len(parts) >= 4 and parts[2] == 'session':
                         session_id = parts[3]
             try:
-                save_named(str(name).strip(), build_document(),
-                           simlet_id=simlet_id, session_id=session_id)
-            except Exception:
-                pass
+                if simlet_id is not None and session_id is not None:
+                    save_dashboard(str(name).strip(), build_document(),
+                                   simlet_id=simlet_id, session_id=session_id)
+                else:
+                    save_named(str(name).strip(), build_document(),
+                               simlet_id=simlet_id, session_id=session_id)
+            except (OSError, ValueError):
+                return visible, context or {}, dash.no_update
             if simlet_id and session_id:
                 return hidden, {}, f"/simlet/{simlet_id}/session/{session_id}/dashboard/{str(name).strip()}"
             elif simlet_id:
@@ -1622,6 +1634,20 @@ def _pattern_index(prop_id, suffix):
         State('item-filter-hidden', 'value'),
         State('item-filter-target-tab', 'value'),
         State('item-filter-values', 'value'),
+        State('graph-layout', 'value'),
+        State('graph-rows', 'value'),
+        State('graph-columns', 'value'),
+        State('graph-vertical-count', 'value'),
+        State('graph-horizontal-count', 'value'),
+        State('graph-split-columns', 'value'),
+        State('graph-split-counts-data', 'data'),
+        State({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
+        State('activity-filter-hidden', 'data'),
+        State('default-graph-overrides', 'data'),
+        State('url', 'pathname'),
+        State('url-t-mon', 'pathname'),
+        State('current-simlet', 'children'),
+        State('current-test', 'children'),
     ]
 )
 def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
@@ -1637,7 +1663,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                       item_title=None, item_xlabel=None, item_ylabel=None,
                       item_y=None, item_aggregation=None, item_filter_name=None,
                        item_filter_hidden=None, item_filter_target_tab=None,
-                       item_filter_values=None):
+                       item_filter_values=None, graph_layout=None, graph_rows=None,
+                        graph_columns=None, vertical_count=None, horizontal_count=None,
+                        split_columns=None, split_counts_data=None, split_counts=None,
+                        current_hidden_activities=None, default_overrides=None,
+                        app_path=None, dashboard_pathname=None):
     """
     The single writer of the page, chart and filter stores.
 
@@ -1659,6 +1689,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     target_charts, target_filters = items_for_key(key, pages, charts, filters)
     status = ''
     has_data = False
+    dashboard_changed = False
 
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
         config = config_command['config']
@@ -1711,6 +1742,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             'charts': [], 'filters': [],
         })
         status = I18n.t('visual.added')
+        dashboard_changed = True
     elif 'page-rename' in triggered_prop_id and int(page_rename_n or 0) > 0:
         page = page_by_key(pages, key)
         if page is not None:
@@ -1718,6 +1750,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 page['name'] = str(page_name)[:80]
             page['icon'] = page_icon or page.get('icon') or DEFAULT_TAB_ICON_PATH
             status = I18n.t('visual.added')
+            dashboard_changed = True
     elif 'page-delete' in triggered_prop_id and page_delete_n and max(page_delete_n) > 0:
         # A single button deletes the page that is open, not a page named by the
         # button's index. The Create tab cannot be deleted.
@@ -1726,6 +1759,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         if page is not None:
             pages = [candidate for candidate in pages if candidate is not page]
             status = I18n.t('visual.added')
+            dashboard_changed = True
     elif 'item-remove' in triggered_prop_id and item_remove_n and max(item_remove_n) > 0:
         parts = str(_pattern_index(triggered_prop_id, '.n_clicks') or '').split(':')
         if len(parts) == 2 and parts[0] == 'chart':
@@ -1818,6 +1852,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     target_filters = owner_filters
                 status = I18n.t('visual.added')
                 filter_was_edited = True
+                dashboard_changed = True
             elif spec is not None:
                 target_tab_id = spec.get('target_tab') or str(key or '').removeprefix(PAGE_TAB_PREFIX)
                 assigned_count = len(filters_for_tab(
@@ -1828,6 +1863,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     target_filters = target_filters + [spec]
                     status = I18n.t('visual.added')
                     filter_was_edited = True
+                    dashboard_changed = True
         else:
             spec = None
         if kind not in ('filter-multi', 'filter-single'):
@@ -1859,6 +1895,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     if 0 <= index < len(current):
                         current[index] = spec
                         status = I18n.t('visual.added')
+                        dashboard_changed = True
                     else:
                         status = I18n.t('visual.no_column')
                     if is_filter:
@@ -1875,9 +1912,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 elif is_filter:
                     target_filters = current + [spec]
                     status = I18n.t('visual.added')
+                    dashboard_changed = True
                 else:
                     target_charts = current + [spec]
                     status = I18n.t('visual.added')
+                    dashboard_changed = True
 
     page = page_by_key(pages, key)
     if page is not None:
@@ -1889,10 +1928,48 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     for page in pages:
         if isinstance(page, dict):
             page['filters'] = (page.get('filters') or [])[:MAX_PAGE_FILTERS]
+    pages = pages[:12]
+    charts = charts[:MAX_CREATED_CHARTS]
+    filters = filters[:MAX_PAGE_FILTERS]
+    if dashboard_changed:
+        identity = dashboard_context(dashboard_pathname or pathname)
+        if identity is not None:
+            simlet_id, session_id, dashboard_id = identity
+            layout_values = {
+                'graph-layout': graph_layout or 'one',
+                'graph-rows': graph_rows or 3,
+                'graph-columns': graph_columns or 2,
+                'graph-page': 1,
+                'graph-vertical-count': vertical_count or 3,
+                'graph-horizontal-count': horizontal_count or 2,
+                'graph-split-columns': split_columns or 2,
+                'graph-split-counts': (split_counts or split_counts_data or [2, 2]),
+            }
+            try:
+                actors = json.loads(get_value_from_url(pathname or '', 'actor=') or '[]')
+            except (TypeError, ValueError):
+                actors = []
+            try:
+                objects = json.loads(get_value_from_url(pathname or '', 'object=') or '[]')
+            except (TypeError, ValueError):
+                objects = []
+            document = build_document(
+                charts=charts, filters=filters, pages=pages,
+                layout=layout_values,
+                header={'actor.name': actors, 'object.id': objects},
+                hidden=current_hidden_activities or [], active_tab=tab,
+                default_graph_overrides=default_overrides or {},
+            )
+            try:
+                save_dashboard(dashboard_id, document, simlet_id, session_id)
+                status = I18n.t('dashboard.saved')
+            except (OSError, ValueError) as error:
+                # The Dash stores remain usable, but the user must know the
+                # successful-looking edit was not persisted to disk.
+                status = f"{I18n.t('dashboard.save_error')}: {error}"
     print(f"Pages: {len(pages)} - charts: {len(charts)} - filters: {len(filters)} "
           f"- triggered={triggered_prop_id}")
-    return (pages[:12], charts[:MAX_CREATED_CHARTS],
-            filters[:MAX_PAGE_FILTERS], status)
+    return (pages, charts, filters, status)
 
 
 def filterObjectIdDependingTab(df, value, tab):
@@ -1953,6 +2030,7 @@ def filterObjectIdDependingTab(df, value, tab):
     # An administrator's edits of the default graphs, applied instead of the
     # definition's own figure without rewriting the deployed JSON file.
     Input('default-graph-overrides', 'data'),
+    State('activity-filter-hidden', 'data'),
 )
 def update_output(tab, lrs_data_version=None, hidden_activities=None, created_charts=None,
                   panel_style=None, simlet_name=None, session_name=None,
@@ -1961,7 +2039,8 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
                   graph_page=1, split_columns=2, split_counts=None,
                   page_filters=None, dashboard_pages=None,
                   definition_filter_values=None,
-                  edit_mode=False, default_overrides=None, current_pathname=None):
+                  edit_mode=False, default_overrides=None, current_pathname=None,
+                  current_hidden_activities=None):
     ctx = dash.callback_context
     triggered=ctx.triggered
     triggered_prop_id = ctx.triggered[0]['prop_id']

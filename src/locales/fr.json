@@ -169,6 +169,7 @@
   "dashboard.name": "Nom du tableau",
   "dashboard.create": "Créer",
   "dashboard.saved": "Tableau enregistré",
+  "dashboard.save_error": "Le tableau a changé, mais n’a pas pu être enregistré",
   "filter.values": "Valeurs sélectionnées",
   "filter.hidden": "Masqué",
   "filter.name": "Nom",

@@ -169,6 +169,7 @@
   "dashboard.name": "Nombre del panel",
   "dashboard.create": "Crear",
   "dashboard.saved": "Panel guardado",
+  "dashboard.save_error": "El panel cambió, pero no se pudo guardar",
   "filter.values": "Valores seleccionados",
   "filter.hidden": "Oculto",
   "filter.name": "Nombre",

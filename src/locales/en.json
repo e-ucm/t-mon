@@ -170,6 +170,7 @@
   "dashboard.name": "Dashboard name",
   "dashboard.create": "Create",
   "dashboard.saved": "Dashboard saved",
+  "dashboard.save_error": "Dashboard changed but could not be saved",
   "filter.values": "Selected values",
   "filter.hidden": "Hidden",
   "filter.name": "Name",

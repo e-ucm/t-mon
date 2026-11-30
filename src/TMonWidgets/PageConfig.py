@@ -1,17 +1,17 @@
 """
-Versioned configuration documents for a T-Mon dashboard.
+Versioned configuration documents and per-user dashboard storage.
 
-A document describes everything that defines a page or the whole dashboard:
-named pages, their charts and page filters (with the selected values), the
-layout controls, the header selections, hidden activities and the active tab.
-The same parser is used for uploaded files and for server-side saved names, so
-the two import paths cannot disagree about what a valid file is.
+Dashboard revisions are kept beside each active JSON dashboard and scoped to
+its simlet, session and authenticated user.
 """
 import base64
 import json
 import os
 import re
 import tempfile
+import threading
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from TMonWidgets.ChartBuilder import MAX_CREATED_CHARTS, normalise_spec
@@ -20,12 +20,15 @@ from TMonWidgets.MultiSelector import MAX_PAGE_FILTERS, normalise_filter
 FORMAT_VERSION = 1
 MAX_PAGES = 12
 MAX_OVERRIDES = 100
+MAX_HISTORY_PER_DASHBOARD = max(0, int(os.environ.get("MAX_HISTORY_PER_DASHBOARD", "20")))
+DASHBOARD_ROOT = Path(os.environ.get("TMON_DASHBOARD_ROOT", "/mnt/tmon-dashboards"))
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 LAYOUT_KEYS = (
     "graph-layout", "graph-rows", "graph-columns", "graph-page",
     "graph-split-x", "graph-split-y", "graph-vertical-count",
     "graph-horizontal-count", "graph-split-columns", "graph-split-counts",
 )
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_HISTORY_LOCK = threading.RLock()
 
 
 def _clean_overrides(value):
@@ -45,24 +48,17 @@ def _clean_overrides(value):
 def build_document(charts=None, filters=None, pages=None, layout=None,
                    header=None, hidden=None, active_tab=None,
                    default_graph_overrides=None):
-    """Build the plain dict that is written to a file or a saved name."""
+    """Build a plain dictionary describing a dashboard configuration."""
     return {
         "version": FORMAT_VERSION,
         "active_tab": active_tab or "",
-        "tabs": {
-            "custom": list(pages or []),
-        },
+        "tabs": {"custom": list(pages or [])},
         "charts": list(charts or []),
         "filters": list(filters or []),
-        # An administrator's edits of the default dashboard's graphs. Empty for
-        # a document that never touched them, so old files stay the same shape.
-        "default_graph_overrides": _clean_overrides(
-            default_graph_overrides or {}),
+        "default_graph_overrides": _clean_overrides(default_graph_overrides or {}),
         "header": {
-            "actor.name": [str(value) for value in
-                           (header or {}).get('actor.name') or []],
-            "object.id": [str(value) for value in
-                          (header or {}).get('object.id') or []],
+            "actor.name": [str(value) for value in (header or {}).get('actor.name') or []],
+            "object.id": [str(value) for value in (header or {}).get('object.id') or []],
         },
         "hidden_activities": list(hidden or []),
         "layout": dict(layout or {}),
@@ -70,7 +66,7 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
 
 
 def serialize(document):
-    """Write a configuration document as readable JSON."""
+    """Serialize a configuration as readable UTF-8 JSON."""
     return json.dumps(document, indent=2, ensure_ascii=False)
 
 
@@ -110,6 +106,7 @@ def _clean_pages(value):
         pages.append({
             "id": identifier,
             "name": name[:80],
+            "icon": str(page.get("icon") or "")[:512],
             "charts": _clean_charts(page.get("charts") or []),
             "filters": _clean_filters(page.get("filters") or []),
         })
@@ -117,18 +114,7 @@ def _clean_pages(value):
 
 
 def parse_document(text):
-    """
-    Validate a configuration document, dropping what T-Mon cannot use.
-
-    Args:
-        text (str): JSON text, either from an uploaded file or a saved name.
-
-    Returns:
-        dict: The validated document in the shape ``build_document`` writes.
-
-    Raises:
-        ValueError: When the text is not a supported configuration.
-    """
+    """Validate and normalize a dashboard configuration document."""
     try:
         raw = json.loads(text)
     except (TypeError, ValueError) as error:
@@ -148,8 +134,7 @@ def parse_document(text):
         "tabs": {"custom": _clean_pages(tabs.get("custom") or [])},
         "charts": _clean_charts(raw.get("charts") or []),
         "filters": _clean_filters(raw.get("filters") or []),
-        "default_graph_overrides": _clean_overrides(
-            raw.get("default_graph_overrides") or {}),
+        "default_graph_overrides": _clean_overrides(raw.get("default_graph_overrides") or {}),
         "header": {
             "actor.name": [str(value) for value in header.get("actor.name") or []],
             "object.id": [str(value) for value in header.get("object.id") or []],
@@ -160,12 +145,7 @@ def parse_document(text):
 
 
 def import_config(contents):
-    """
-    Read a configuration from a ``dcc.Upload`` contents string or plain JSON.
-
-    Dash uploads a data URI; saved names hold plain JSON. Both are accepted so
-    the confirmation and apply steps need only one representation.
-    """
+    """Parse plain JSON or a Dash upload data URI."""
     if not contents:
         raise ValueError("No configuration was provided.")
     text = str(contents)
@@ -178,27 +158,34 @@ def import_config(contents):
 
 
 def sanitise_name(name):
-    """Return a safe file name, or None when the name cannot be used."""
+    """Return a safe filename component or None."""
     candidate = str(name or "").strip()
-    if not SAFE_NAME.match(candidate) or candidate in (".", ".."):
+    if not SAFE_NAME.fullmatch(candidate) or candidate in (".", ".."):
         return None
     return candidate
 
 
+def _safe_component(value, label):
+    candidate = str(value or "").strip()
+    if not SAFE_NAME.fullmatch(candidate) or candidate in (".", ".."):
+        raise ValueError(f"Invalid {label}.")
+    return candidate
+
+
 def config_root():
-    """Directory holding per-user saved configurations."""
+    """Directory for non-session named configs (uploads/development fallback)."""
     configured = os.environ.get("TMON_CONFIG_DIR")
     return Path(configured) if configured else Path(tempfile.gettempdir()) / "tmon-configs"
 
 
 def user_key():
-    """The logged-in username, or ``shared`` when there is no login."""
+    """Authenticated username, or shared for non-authenticated contexts."""
     try:
         from flask import session
         profile = session.get("oidc_auth_profile") or {}
-        name = profile.get("preferred_username")
-        if name:
-            return re.sub(r"[^A-Za-z0-9._-]", "_", str(name))[:80]
+        username = profile.get("preferred_username")
+        if username:
+            return _safe_component(username, "username")
     except (RuntimeError, ImportError, AttributeError):
         pass
     return "shared"
@@ -206,13 +193,131 @@ def user_key():
 
 def _user_dir(simlet_id=None, session_id=None):
     if simlet_id is not None:
-        base = Path('/mnt/tmon-dashboards') / 'simlets' / str(simlet_id)
+        simlet = _safe_component(simlet_id, "simlet id")
+        base = DASHBOARD_ROOT / "simlets" / simlet
         if session_id is None:
-            base = base / 'general'
+            base = base / "general"
         else:
-            base = base / 'sessions' / str(session_id)
-        return base / 'users' / user_key()
+            session = _safe_component(session_id, "session id")
+            base = base / "sessions" / session
+        return base / "users" / user_key()
     return config_root() / user_key()
+
+
+def dashboard_context(pathname):
+    """Extract validated simlet, session and dashboard IDs from a SIMVA URL.
+
+    Unnamed session dashboard URLs resolve to the conventional ``default`` ID.
+    Upload and non-SIMVA paths have no persistent dashboard context.
+    """
+    if not pathname or "/simlet/" not in str(pathname):
+        return None
+    match = re.search(r"/simlet/([^/?#]+)(?:/session/([^/?#]+))?", str(pathname))
+    if not match:
+        return None
+    simlet_id, session_id = match.group(1), match.group(2)
+    if session_id is None:
+        return None
+    dashboard_match = re.search(r"/dashboard/([^/?#&]+)", str(pathname))
+    dashboard_id = dashboard_match.group(1) if dashboard_match else "default"
+    if dashboard_id.startswith("tab="):
+        dashboard_id = "default"
+    return (_safe_component(simlet_id, "simlet id"),
+            _safe_component(session_id, "session id"),
+            _safe_component(dashboard_id, "dashboard id"))
+
+
+def dashboard_path(dashboard_id, simlet_id, session_id):
+    """Absolute active JSON path for a named user dashboard in a session."""
+    dashboard = _safe_component(dashboard_id, "dashboard id")
+    return _user_dir(simlet_id, session_id) / f"{dashboard}.json"
+
+
+def _history_dir(target):
+    return target.parent / f".{target.stem}.history"
+
+
+def _atomic_write(target, text):
+    """Write text by replacing target atomically from its own directory."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp",
+                                          dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_name, target)
+    except Exception:
+        try:
+            os.unlink(temporary_name)
+        except OSError:
+            pass
+        raise
+
+
+def _revision_files(target):
+    directory = _history_dir(target)
+    return sorted(directory.glob("*.json")) if directory.is_dir() else []
+
+
+def _snapshot(target):
+    """Keep the current valid target as a bounded, immutable revision."""
+    if MAX_HISTORY_PER_DASHBOARD <= 0 or not target.is_file():
+        return None
+    text = target.read_text(encoding="utf-8")
+    # Invalid files are never promoted into history.
+    parse_document(text)
+    history = _history_dir(target)
+    history.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    revision = history / f"{timestamp}-{uuid.uuid4().hex[:8]}.json"
+    _atomic_write(revision, text)
+    revisions = _revision_files(target)
+    for stale in revisions[:-MAX_HISTORY_PER_DASHBOARD]:
+        stale.unlink(missing_ok=True)
+    return revision
+
+
+def save_dashboard(dashboard_id, document, simlet_id, session_id):
+    """Validate, snapshot and atomically persist a per-user session dashboard."""
+    target = dashboard_path(dashboard_id, simlet_id, session_id)
+    parsed = parse_document(serialize(document))
+    with _HISTORY_LOCK:
+        if target.is_file():
+            _snapshot(target)
+        _atomic_write(target, serialize(parsed))
+    return parsed
+
+
+def load_dashboard(dashboard_id, simlet_id, session_id):
+    """Load one dashboard by its full SIMVA identity; return None if absent."""
+    target = dashboard_path(dashboard_id, simlet_id, session_id)
+    if not target.is_file():
+        return None
+    return parse_document(target.read_text(encoding="utf-8"))
+
+
+def list_dashboard_history(dashboard_id, simlet_id, session_id):
+    """List newest-first revision IDs for a dashboard."""
+    target = dashboard_path(dashboard_id, simlet_id, session_id)
+    with _HISTORY_LOCK:
+        return [path.stem for path in reversed(_revision_files(target))]
+
+
+def revert_dashboard(dashboard_id, simlet_id, session_id, revision_id):
+    """Revert to a saved revision, snapshotting the current state first."""
+    revision = _safe_component(revision_id, "revision id")
+    target = dashboard_path(dashboard_id, simlet_id, session_id)
+    source = _history_dir(target) / f"{revision}.json"
+    if not source.is_file():
+        raise ValueError("Dashboard revision was not found.")
+    parsed = parse_document(source.read_text(encoding="utf-8"))
+    with _HISTORY_LOCK:
+        if target.is_file():
+            _snapshot(target)
+        _atomic_write(target, serialize(parsed))
+    return parsed
 
 
 def list_saved(simlet_id=None, session_id=None):
@@ -224,16 +329,17 @@ def list_saved(simlet_id=None, session_id=None):
 
 
 def save_named(name, document, simlet_id=None, session_id=None):
-    """Atomically save a validated document under ``name``."""
+    """Atomically save a validated named configuration."""
     safe = sanitise_name(name)
     if safe is None:
         raise ValueError("Use a name of letters, numbers, dot, dash or underscore.")
     directory = _user_dir(simlet_id=simlet_id, session_id=session_id)
-    directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{safe}.json"
-    temporary = target.with_suffix(".json.tmp")
-    temporary.write_text(serialize(parse_document(serialize(document))), encoding="utf-8")
-    os.replace(temporary, target)
+    parsed = parse_document(serialize(document))
+    with _HISTORY_LOCK:
+        if target.is_file():
+            _snapshot(target)
+        _atomic_write(target, serialize(parsed))
     return safe
 
 
@@ -257,4 +363,9 @@ def delete_named(name, simlet_id=None, session_id=None):
     if not source.is_file():
         return False
     source.unlink()
+    history = _history_dir(source)
+    if history.is_dir():
+        for revision in history.glob("*.json"):
+            revision.unlink(missing_ok=True)
+        history.rmdir()
     return True
