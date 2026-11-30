@@ -43,7 +43,9 @@ from TMonWidgets.MultiSelector import (
 from TMonWidgets.PageConfig import (
     LAYOUT_KEYS,
     dashboard_context,
+    list_dashboard_history,
     load_dashboard,
+    revert_dashboard,
     save_dashboard,
     build_document,
     import_config,
@@ -815,73 +817,65 @@ def update_dashboard_title(style, simlet_name, session_name):
     prevent_initial_call=True,
 )
 def update_tab(style, config_command, stateUrl, app_path=None):
+    """Select the tab and restore the dashboard named by the current URL."""
     triggered_prop_id = (dash.callback_context.triggered or [{}])[0].get('prop_id', '')
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
         config = config_command['config']
-        header = config.get('header') or {}
         return (
             config.get('active_tab') or None,
             no_update,
         )
-    if style == {"display":"block"} :
-        print(f"StateUrl: {stateUrl}")
-        new_tab=None
-        urlValues=None
-        dashboard_data=False
-        index = stateUrl.find("/dashboard/")
-        # Slice the string up to the index if "/dashboard/" is found
-        if index != -1:
-            urlValues = stateUrl[index + len("/dashboard/"):]
-            dashboard_data=True
-        config_command_value = no_update
-        if dashboard_data and urlValues:
-            if urlValues == "default":
-                # The default dashboard keeps its tab selected even for a session,
-                # so `/dashboard/default` opens the default dashboard rather than
-                # the session's no-tab view.
-                new_tab = get_value_from_url(urlValues, "tab=") or "home_tab"
-            elif get_value_from_url(urlValues, "tab=") is not None:
-                new_tab = get_value_from_url(urlValues, "tab=")
-            else:
-                # Any other segment names a saved dashboard: load it and apply it.
-                name = urlValues.split("&", 1)[0].strip()
-                try:
-                    identity = dashboard_context(stateUrl)
-                    if identity:
-                        simlet_id, session_id, dashboard_id = identity
-                        parsed = load_dashboard(dashboard_id, simlet_id, session_id)
-                    else:
-                        parsed = load_named(name)
-                except (ValueError, OSError):
-                    parsed = None
-                if isinstance(parsed, dict):
-                    new_tab = parsed.get("active_tab") or "home_tab"
-                    config_command_value = {
-                        "action": "replace", "config": parsed,
-                        "nonce": uuid.uuid4().hex,
-                    }
-                else:
-                    new_tab = "home_tab"
-        else:
-            new_tab = "home_tab"
-        # A session dashboard with no dashboard name in the URL opens with no
-        # tab selected: the page shows the simlet/session names first. An
-        # explicit name (`default` or a saved dashboard) opens that dashboard.
-        if (app_path and '/session/' in app_path and '/dashboard' in app_path
-                and (not urlValues or urlValues == "")):
-            print(f"Session dashboard: no tab selected ({app_path})")
-            return None, no_update
-        tab = new_tab
-        print(f"Tab: {tab} - URL : {urlValues}")
-        return tab, config_command_value
-    else:
+    if style != {"display": "block"}:
         raise PreventUpdate
+
+    path = str(stateUrl or app_path or "")
+    path_only = path.split("?", 1)[0].split("#", 1)[0]
+    dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
+    has_dashboard = dashboard_match is not None
+    dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
+    requested_tab = get_value_from_url(path, "tab=")
+    config_command_value = no_update
+    parsed = None
+
+    if has_dashboard and dashboard_name:
+        try:
+            identity = dashboard_context(path)
+            if identity:
+                simlet_id, session_id, dashboard_id = identity
+                parsed = load_dashboard(dashboard_id, simlet_id, session_id)
+            else:
+                parsed = load_named(dashboard_name)
+        except (ValueError, OSError):
+            parsed = None
+
+    if isinstance(parsed, dict):
+        new_tab = requested_tab or parsed.get("active_tab") or "home_tab"
+        config_command_value = {
+            "action": "replace", "config": parsed,
+            # Loading a saved dashboard is not a new edit and must not create
+            # a revision of the state that was just loaded.
+            "persist": False,
+            "nonce": uuid.uuid4().hex,
+        }
+    else:
+        new_tab = requested_tab or "home_tab"
+
+    # A session dashboard with no dashboard name in the URL opens with no tab
+    # selected: the page shows the simlet/session names first. An explicit
+    # name (`default` or a saved dashboard) opens that dashboard.
+    if (app_path and '/session/' in app_path and '/dashboard' in app_path
+            and not dashboard_name):
+        print(f"Session dashboard: no tab selected ({app_path})")
+        return None, no_update
+    print(f"Tab: {new_tab} - URL : {path}")
+    return new_tab, config_command_value
 
 
 @callback(
     [Output('dashboard-create-modal', 'style'),
      Output('dashboard-create-context', 'data'),
-     Output('dashboard-redirect', 'href')],
+     Output('dashboard-redirect', 'href'),
+     Output('dashboard-create-status', 'children')],
     [Input({'type': 'dashboard-add', 'index': dash.dependencies.ALL}, 'n_clicks'),
      Input('dashboard-create-cancel', 'n_clicks'),
      Input('dashboard-create-submit', 'n_clicks')],
@@ -917,17 +911,19 @@ def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context,
                 else:
                     save_named(str(name).strip(), build_document(),
                                simlet_id=simlet_id, session_id=session_id)
-            except (OSError, ValueError):
-                return visible, context or {}, dash.no_update
+            except (OSError, TypeError, ValueError) as error:
+                return (visible, context or {}, dash.no_update,
+                        f"{I18n.t('dashboard.save_error')}: {error}")
             if simlet_id and session_id:
-                return hidden, {}, f"/simlet/{simlet_id}/session/{session_id}/dashboard/{str(name).strip()}"
+                redirect = f"/simlet/{simlet_id}/session/{session_id}/dashboard/{str(name).strip()}"
             elif simlet_id:
-                return hidden, {}, f"/simlet/{simlet_id}/dashboard/{str(name).strip()}"
+                redirect = f"/simlet/{simlet_id}/dashboard/{str(name).strip()}"
             else:
-                return hidden, {}, f"/dashboard/{str(name).strip()}"
-        return hidden, {}, dash.no_update
+                redirect = f"/dashboard/{str(name).strip()}"
+            return hidden, {}, redirect, ''
+        return hidden, {}, dash.no_update, ''
     if 'dashboard-create-cancel' in triggered:
-        return hidden, {}, dash.no_update
+        return hidden, {}, dash.no_update, ''
     if any(int(click or 0) > 0 for click in (add_clicks or [])):
         # Store the simlet_id/session_id from the clicked "+" button's index,
         # so the dashboard is saved at the location nearest the closest session.
@@ -956,7 +952,8 @@ def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context,
                 simlet_id = parts[1]
                 if len(parts) >= 4 and parts[2] == 'session':
                     session_id = parts[3]
-        return visible, {'simlet_id': simlet_id, 'session_id': session_id}, dash.no_update
+        return (visible, {'simlet_id': simlet_id, 'session_id': session_id},
+                dash.no_update, '')
     raise PreventUpdate
 
 
@@ -1648,6 +1645,7 @@ def _pattern_index(prop_id, suffix):
         State('url-t-mon', 'pathname'),
         State('current-simlet', 'children'),
         State('current-test', 'children'),
+        State('url-t-mon', 'search'),
     ]
 )
 def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
@@ -1667,7 +1665,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                         graph_columns=None, vertical_count=None, horizontal_count=None,
                         split_columns=None, split_counts_data=None, split_counts=None,
                         current_hidden_activities=None, default_overrides=None,
-                        app_path=None, dashboard_pathname=None):
+                        app_path=None, dashboard_pathname=None,
+                        dashboard_search=None):
     """
     The single writer of the page, chart and filter stores.
 
@@ -1694,6 +1693,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
         config = config_command['config']
         imported_pages = list((config.get('tabs') or {}).get('custom') or [])
+        imported_charts = list(config.get('charts') or [])
+        imported_filters = list(config.get('filters') or [])
         if config_command.get('action') == 'append':
             known_ids = {str(page.get('id')) for page in pages}
             for page in imported_pages:
@@ -1704,14 +1705,29 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 page['id'] = identifier
                 known_ids.add(identifier)
                 pages.append(page)
+            known_charts = {json.dumps(spec, sort_keys=True) for spec in charts}
+            for spec in imported_charts:
+                marker = json.dumps(spec, sort_keys=True)
+                if marker not in known_charts:
+                    charts.append(spec)
+                    known_charts.add(marker)
             # Filters describe the view, not a chart: adding the same one twice
             # would narrow nothing twice and clutter the row.
             known_filters = {json.dumps(spec, sort_keys=True) for spec in filters}
+            for spec in imported_filters:
+                marker = json.dumps(spec, sort_keys=True)
+                if marker not in known_filters:
+                    filters.append(spec)
+                    known_filters.add(marker)
         else:
             pages = imported_pages
+            charts = imported_charts
+            filters = imported_filters
+        # Loading a saved dashboard does not edit it. Explicit configuration
+        # imports set ``persist`` and are saved after the stores are updated.
+        dashboard_changed = bool(config_command.get('persist'))
         status = I18n.t('config.status')
-        return (pages[:12], charts[:MAX_CREATED_CHARTS],
-                filters[:MAX_PAGE_FILTERS], status)
+        target_charts, target_filters = items_for_key(key, pages, charts, filters)
 
     if ('tab-remove-confirm' in triggered_prop_id
             and int(confirm_remove_n or 0) > 0 and pending_remove):
@@ -1719,10 +1735,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         # no remove control, and the guard keeps a forged id from deleting them.
         removed = str(pending_remove)
         if removed not in (DefaultDashboard.XAPI_TAB_ID,):
-            pages = [page for page in pages if str(page.get('id')) != removed]
-            status = I18n.t('config.status')
-        return (pages[:12], charts[:MAX_CREATED_CHARTS],
-                filters[:MAX_PAGE_FILTERS], status, status)
+            remaining = [page for page in pages if str(page.get('id')) != removed]
+            if len(remaining) != len(pages):
+                pages = remaining
+                dashboard_changed = True
+                status = I18n.t('config.status')
 
     if 'output-t-mon' in triggered_prop_id and panel_style == {"display": "block"}:
         charts = created_charts_from_url(pathname)
@@ -1766,6 +1783,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             index = int(parts[1])
             if 0 <= index < len(target_charts):
                 target_charts = target_charts[:index] + target_charts[index + 1:]
+                status = I18n.t('visual.added')
+                dashboard_changed = True
         elif len(parts) >= 3 and parts[-2] == 'filter':
             index = int(parts[-1])
             owner_key = ':'.join(parts[:-2])
@@ -1777,8 +1796,13 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 owner_filters = owner_filters[:index] + owner_filters[index + 1:]
                 if owner_page:
                     owner_page['filters'] = owner_filters
+                    if owner_page is page_by_key(pages, key):
+                        target_filters = owner_filters
                 else:
                     filters = owner_filters
+                    target_filters = owner_filters
+                status = I18n.t('visual.added')
+                dashboard_changed = True
     elif 'page-filter' in triggered_prop_id:
         raw_index = _pattern_index(triggered_prop_id, '.value')
         parts = str(raw_index or '').split(':')
@@ -1797,8 +1821,13 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 owner_filters[index] = normalise_filter(spec) or spec
                 if owner_page:
                     owner_page['filters'] = owner_filters
+                    if owner_page is page_by_key(pages, key):
+                        target_filters = owner_filters
                 else:
                     filters = owner_filters
+                    target_filters = owner_filters
+                status = I18n.t('visual.added')
+                dashboard_changed = True
     elif ('item-add' in triggered_prop_id and int(item_add_n or 0) > 0
           and not _default_edit_key(item_edit_index)):
         # A default graph is edited into the override store, not into the page's
@@ -1932,7 +1961,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     charts = charts[:MAX_CREATED_CHARTS]
     filters = filters[:MAX_PAGE_FILTERS]
     if dashboard_changed:
-        identity = dashboard_context(dashboard_pathname or pathname)
+        try:
+            identity = dashboard_context(dashboard_pathname or pathname)
+        except (TypeError, ValueError) as error:
+            identity = None
+            status = f"{I18n.t('dashboard.save_error')}: {error}"
         if identity is not None:
             simlet_id, session_id, dashboard_id = identity
             layout_values = {
@@ -1945,12 +1978,13 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 'graph-split-columns': split_columns or 2,
                 'graph-split-counts': (split_counts or split_counts_data or [2, 2]),
             }
+            query = dashboard_search or pathname or ''
             try:
-                actors = json.loads(get_value_from_url(pathname or '', 'actor=') or '[]')
+                actors = json.loads(get_value_from_url(query, 'actor=') or '[]')
             except (TypeError, ValueError):
                 actors = []
             try:
-                objects = json.loads(get_value_from_url(pathname or '', 'object=') or '[]')
+                objects = json.loads(get_value_from_url(query, 'object=') or '[]')
             except (TypeError, ValueError):
                 objects = []
             document = build_document(
@@ -1963,7 +1997,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             try:
                 save_dashboard(dashboard_id, document, simlet_id, session_id)
                 status = I18n.t('dashboard.saved')
-            except (OSError, ValueError) as error:
+            except (OSError, TypeError, ValueError) as error:
                 # The Dash stores remain usable, but the user must know the
                 # successful-looking edit was not persisted to disk.
                 status = f"{I18n.t('dashboard.save_error')}: {error}"
@@ -2963,6 +2997,23 @@ def edit_floater_config_panel():
                                   'borderRadius': '4px', 'cursor': 'pointer'}),
                 html.Span(id='config-status', children='',
                           style={'marginLeft': '10px', 'color': '#555'}),
+                html.Hr(style={'margin': '12px 0 8px'}),
+                html.H4(I18n.t('dashboard.history'), style={'margin': '0 0 6px'}),
+                html.Div([
+                    dcc.Dropdown(
+                        id='dashboard-history-dropdown', options=[], value=None,
+                        placeholder=I18n.t('dashboard.history_select'),
+                        style={'width': '260px', 'display': 'inline-block',
+                               'marginRight': '6px'}),
+                    html.Button(I18n.t('dashboard.history_refresh'),
+                                id='dashboard-history-refresh', n_clicks=0,
+                                style={'marginRight': '6px'}),
+                    html.Button(I18n.t('dashboard.history_revert'),
+                                id='dashboard-history-revert', n_clicks=0),
+                ]),
+                html.Span(id='dashboard-history-status', children='',
+                          style={'display': 'block', 'marginTop': '6px',
+                                 'color': '#555'}),
             ]),
         ],
     )
@@ -3122,6 +3173,9 @@ def dashboard_create_modal_layout():
                 html.Button(I18n.t('visual.cancel'),
                             id='dashboard-create-cancel', n_clicks=0),
             ], style={'marginTop': '8px'}),
+            html.Span(id='dashboard-create-status', children='',
+                      style={'display': 'block', 'marginTop': '8px',
+                             'color': '#a33', 'fontSize': '0.9em'}),
         ], style={'backgroundColor': '#fff', 'padding': '16px',
                  'borderRadius': '8px', 'width': '320px'}),
         id='dashboard-create-modal',
@@ -3206,6 +3260,9 @@ TMonBody=html.Div([
                             style={'marginLeft': '6px', 'display': 'none'}),
                 html.Button(I18n.t('edit.config'), id='edit-config-button', n_clicks=0,
                             style={'marginLeft': '6px', 'display': 'none'}),
+                html.Span(id='dashboard-save-status', children='',
+                          style={'marginLeft': '10px', 'color': '#555',
+                                 'fontSize': '0.9em'}),
             ], style={'margin': '4px 0'}),
         ], style={'padding': '8px 20px', 'borderBottom': '1px solid #ddd'}),
         # The tab bar is a sidebar for the dashboard; the visualisations sit to
@@ -4013,7 +4070,7 @@ def handle_config_actions(export_n, save_n, import_contents, load_n, delete_n,
             return result(status=str(error))
         return result(
             command={'action': 'replace', 'config': parsed,
-                     'nonce': uuid.uuid4().hex},
+                     'persist': True, 'nonce': uuid.uuid4().hex},
             status=I18n.t('config.status'),
         )
     if 'config-delete' in prop_id and int(delete_n or 0) > 0:
@@ -4033,7 +4090,7 @@ def handle_config_actions(export_n, save_n, import_contents, load_n, delete_n,
             return result(modal=_MODAL_HIDDEN)
         return result(
             command={'action': action, 'config': pending,
-                     'nonce': uuid.uuid4().hex},
+                     'persist': True, 'nonce': uuid.uuid4().hex},
             pending_value=None, modal=_MODAL_HIDDEN,
             status=I18n.t('config.status'),
         )

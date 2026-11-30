@@ -12,7 +12,9 @@ import tempfile
 import threading
 import uuid
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from TMonWidgets.ChartBuilder import MAX_CREATED_CHARTS, normalise_spec
 from TMonWidgets.MultiSelector import MAX_PAGE_FILTERS, normalise_filter
@@ -20,7 +22,7 @@ from TMonWidgets.MultiSelector import MAX_PAGE_FILTERS, normalise_filter
 FORMAT_VERSION = 1
 MAX_PAGES = 12
 MAX_OVERRIDES = 100
-MAX_HISTORY_PER_DASHBOARD = max(0, int(os.environ.get("MAX_HISTORY_PER_DASHBOARD", "20")))
+DEFAULT_MAX_HISTORY_PER_DASHBOARD = 20
 DASHBOARD_ROOT = Path(os.environ.get("TMON_DASHBOARD_ROOT", "/mnt/tmon-dashboards"))
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 LAYOUT_KEYS = (
@@ -29,6 +31,38 @@ LAYOUT_KEYS = (
     "graph-horizontal-count", "graph-split-columns", "graph-split-counts",
 )
 _HISTORY_LOCK = threading.RLock()
+
+
+def _environment_int(name, default):
+    """Read a non-negative integer setting without breaking application start."""
+    try:
+        return max(0, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_HISTORY_PER_DASHBOARD = _environment_int(
+    "MAX_HISTORY_PER_DASHBOARD", DEFAULT_MAX_HISTORY_PER_DASHBOARD)
+
+
+def max_history_per_dashboard():
+    """Current per-dashboard revision limit.
+
+    The environment value is read for every operation so a deployment can set
+    it without restarting the application. The module constant remains the
+    fallback and can be overridden by tests.
+    """
+    configured = os.environ.get("MAX_HISTORY_PER_DASHBOARD")
+    if configured is None:
+        return max(0, int(MAX_HISTORY_PER_DASHBOARD))
+    return _environment_int("MAX_HISTORY_PER_DASHBOARD",
+                            max(0, int(MAX_HISTORY_PER_DASHBOARD)))
+
+
+def dashboard_root():
+    """Root directory containing all persisted session dashboards."""
+    configured = os.environ.get("TMON_DASHBOARD_ROOT")
+    return Path(configured) if configured else DASHBOARD_ROOT
 
 
 def _clean_overrides(value):
@@ -67,7 +101,10 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
 
 def serialize(document):
     """Serialize a configuration as readable UTF-8 JSON."""
-    return json.dumps(document, indent=2, ensure_ascii=False)
+    try:
+        return json.dumps(document, indent=2, ensure_ascii=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError("The dashboard contains a value that cannot be saved.") from error
 
 
 def _clean_charts(value):
@@ -103,13 +140,17 @@ def _clean_pages(value):
         name = str(page.get("name") or "").strip()
         if not identifier or not name:
             continue
-        pages.append({
+        cleaned = {
             "id": identifier,
             "name": name[:80],
-            "icon": str(page.get("icon") or "")[:512],
             "charts": _clean_charts(page.get("charts") or []),
             "filters": _clean_filters(page.get("filters") or []),
-        })
+        }
+        # Older dashboard documents did not have icons. Keep those documents
+        # readable without changing their shape; newly saved pages have one.
+        if "icon" in page:
+            cleaned["icon"] = str(page.get("icon") or "")[:512]
+        pages.append(cleaned)
     return pages
 
 
@@ -166,10 +207,28 @@ def sanitise_name(name):
 
 
 def _safe_component(value, label):
+    """Validate an ID used as one path component."""
     candidate = str(value or "").strip()
     if not SAFE_NAME.fullmatch(candidate) or candidate in (".", ".."):
         raise ValueError(f"Invalid {label}.")
     return candidate
+
+
+def _safe_user_component(value):
+    """Encode an authenticated username as one non-traversing path component.
+
+    Most OIDC usernames need no encoding and therefore appear literally in the
+    path. Unusual characters are percent-encoded so two different usernames
+    cannot collapse onto the same directory.
+    """
+    username = str(value)
+    if not username or username in (".", ".."):
+        raise ValueError("Invalid username.")
+    encoded = quote(username, safe="._-")
+    if len(encoded) > 160:
+        digest = sha256(username.encode("utf-8")).hexdigest()[:16]
+        encoded = f"{encoded[:120]}-{digest}"
+    return encoded
 
 
 def config_root():
@@ -185,7 +244,7 @@ def user_key():
         profile = session.get("oidc_auth_profile") or {}
         username = profile.get("preferred_username")
         if username:
-            return _safe_component(username, "username")
+            return _safe_user_component(username)
     except (RuntimeError, ImportError, AttributeError):
         pass
     return "shared"
@@ -194,7 +253,7 @@ def user_key():
 def _user_dir(simlet_id=None, session_id=None):
     if simlet_id is not None:
         simlet = _safe_component(simlet_id, "simlet id")
-        base = DASHBOARD_ROOT / "simlets" / simlet
+        base = dashboard_root() / "simlets" / simlet
         if session_id is None:
             base = base / "general"
         else:
@@ -212,14 +271,17 @@ def dashboard_context(pathname):
     """
     if not pathname or "/simlet/" not in str(pathname):
         return None
-    match = re.search(r"/simlet/([^/?#]+)(?:/session/([^/?#]+))?", str(pathname))
+    path = str(pathname).split("?", 1)[0].split("#", 1)[0]
+    match = re.search(
+        r"/simlet/([^/]+)/session/([^/]+)(?:/dashboard/([^/]*))?",
+        path,
+    )
     if not match:
         return None
-    simlet_id, session_id = match.group(1), match.group(2)
-    if session_id is None:
-        return None
-    dashboard_match = re.search(r"/dashboard/([^/?#&]+)", str(pathname))
-    dashboard_id = dashboard_match.group(1) if dashboard_match else "default"
+    simlet_id = unquote(match.group(1))
+    session_id = unquote(match.group(2))
+    dashboard_id = unquote(match.group(3) or "default")
+    # Some legacy links used /dashboard/tab=<tab>. They name no saved file.
     if dashboard_id.startswith("tab="):
         dashboard_id = "default"
     return (_safe_component(simlet_id, "simlet id"),
@@ -230,7 +292,12 @@ def dashboard_context(pathname):
 def dashboard_path(dashboard_id, simlet_id, session_id):
     """Absolute active JSON path for a named user dashboard in a session."""
     dashboard = _safe_component(dashboard_id, "dashboard id")
-    return _user_dir(simlet_id, session_id) / f"{dashboard}.json"
+    target = _user_dir(simlet_id, session_id) / f"{dashboard}.json"
+    root = dashboard_root().resolve()
+    resolved = target.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError("The dashboard path is outside the dashboard root.")
+    return resolved
 
 
 def _history_dir(target):
@@ -263,7 +330,8 @@ def _revision_files(target):
 
 def _snapshot(target):
     """Keep the current valid target as a bounded, immutable revision."""
-    if MAX_HISTORY_PER_DASHBOARD <= 0 or not target.is_file():
+    limit = max_history_per_dashboard()
+    if limit <= 0 or not target.is_file():
         return None
     text = target.read_text(encoding="utf-8")
     # Invalid files are never promoted into history.
@@ -274,7 +342,7 @@ def _snapshot(target):
     revision = history / f"{timestamp}-{uuid.uuid4().hex[:8]}.json"
     _atomic_write(revision, text)
     revisions = _revision_files(target)
-    for stale in revisions[:-MAX_HISTORY_PER_DASHBOARD]:
+    for stale in revisions[:-limit]:
         stale.unlink(missing_ok=True)
     return revision
 
@@ -309,7 +377,8 @@ def revert_dashboard(dashboard_id, simlet_id, session_id, revision_id):
     """Revert to a saved revision, snapshotting the current state first."""
     revision = _safe_component(revision_id, "revision id")
     target = dashboard_path(dashboard_id, simlet_id, session_id)
-    source = _history_dir(target) / f"{revision}.json"
+    history = _history_dir(target)
+    source = history / f"{revision}.json"
     if not source.is_file():
         raise ValueError("Dashboard revision was not found.")
     parsed = parse_document(source.read_text(encoding="utf-8"))
