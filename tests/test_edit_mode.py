@@ -312,6 +312,24 @@ def test_layout_choices_show_visual_previews():
     assert len(TMonWidget.layout_preview('horizontal').children[0].children) == 2
 
 
+def test_layout_choice_click_selects_layout(monkeypatch):
+    _ctx(monkeypatch, '{"index":"grid","type":"layout-choice"}.n_clicks')
+    assert TMonWidget.select_graph_layout([0, 0, 0, 1, 0]) == 'grid'
+
+
+def test_layout_controls_are_specific_to_selected_layout():
+    controls = TMonWidget.render_edit_floater_panels(
+        'new-page', layout='grid', split_columns=3)
+    assert controls[9][0]['display'] == 'inline-block'
+    assert controls[9][2]['display'] == 'inline-block'
+    assert controls[9][3]['display'] == 'none'
+    assert controls[10][3]['border'].endswith('#078493')
+    assert controls[11] == {'display': 'none'}
+    assert controls[12] == {'display': 'none'}
+    assert controls[13] == {'display': 'block'}
+    assert controls[14] == {'display': 'none'}
+
+
 def test_each_section_panel_holds_its_controls():
     def find(component, id):
         for node in _walk(component):

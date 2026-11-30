@@ -1985,7 +1985,14 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             or 'activity-filter-hidden' in triggered_prop_id or 'created-charts' in triggered_prop_id
             or 'page-filters' in triggered_prop_id or 'dashboard-pages' in triggered_prop_id
             or 'definition-filters' in triggered_prop_id or 'edit-mode' in triggered_prop_id
-            or 'default-graph-overrides' in triggered_prop_id):
+            or 'default-graph-overrides' in triggered_prop_id
+            or 'graph-layout' in triggered_prop_id
+            or 'graph-vertical-count' in triggered_prop_id
+            or 'graph-horizontal-count' in triggered_prop_id
+            or 'graph-rows' in triggered_prop_id or 'graph-columns' in triggered_prop_id
+            or 'graph-page' in triggered_prop_id
+            or 'graph-split-columns' in triggered_prop_id
+            or 'graph-split-count' in triggered_prop_id):
         # Default empty values when no statements are available.
         df = pd.DataFrame()
         filtered_df = pd.DataFrame()
@@ -2765,21 +2772,26 @@ def edit_floater_pages_panel():
                 html.Div([
                     html.Span(I18n.t('graphs.layout'), style={
                         **label_style, 'display': 'block', 'marginBottom': '8px'}),
-                    dcc.RadioItems(
-                        id='graph-layout', value='one',
-                        options=[{'label': html.Div([
+                    html.Div([
+                        html.Button([
                             html.Span(I18n.t(key), style={'marginBottom': '6px'}),
                             layout_preview(value),
-                        ], style={'display': 'flex', 'flexDirection': 'column',
-                                  'alignItems': 'center', 'gap': '4px'}),
-                                  'value': value}
+                        ], id={'type': 'layout-choice', 'index': value},
+                           n_clicks=0,
+                           style={'border': '2px solid #ccc', 'borderRadius': '6px',
+                                  'background': LIGHT_CARD, 'color': '#1e1e1e',
+                                  'padding': '8px', 'cursor': 'pointer',
+                                  'minWidth': '76px', 'display': 'flex',
+                                  'flexDirection': 'column', 'alignItems': 'center',
+                                  'fontSize': '12px'})
+                        for value, key in GRAPH_LAYOUT_OPTIONS
+                    ], style={'display': 'flex', 'flexWrap': 'wrap', 'gap': '8px',
+                              'marginBottom': '12px'}),
+                    dcc.Dropdown(
+                        id='graph-layout', value='one', clearable=False,
+                        options=[{'label': I18n.t(key), 'value': value}
                                  for value, key in GRAPH_LAYOUT_OPTIONS],
-                        labelStyle={'display': 'inline-flex',
-                                    'border': '1px solid #ccc',
-                                    'borderRadius': '6px', 'padding': '8px',
-                                    'marginRight': '8px', 'marginBottom': '8px',
-                                    'cursor': 'pointer'},
-                        style={'marginBottom': '12px'}),
+                        style={'display': 'none'}),
                     html.Div([
                         html.Span(I18n.t('graphs.rows'), style=label_style),
                         dcc.Input(id='graph-vertical-count', type='number', min=1,
@@ -3205,6 +3217,24 @@ def render_dashboard_tabs(pages, edit_mode):
 
 
 @callback(
+    Output('graph-layout', 'value', allow_duplicate=True),
+    Input({'type': 'layout-choice', 'index': dash.dependencies.ALL}, 'n_clicks'),
+    prevent_initial_call=True,
+)
+def select_graph_layout(clicks):
+    """Set the hidden layout value when a visual layout tile is clicked."""
+    triggered = dash.callback_context.triggered
+    if not triggered or not triggered[0].get('prop_id'):
+        raise PreventUpdate
+    if not int(triggered[0].get('value') or 0):
+        raise PreventUpdate
+    layout = _pattern_index(triggered[0]['prop_id'], '.n_clicks')
+    if layout not in {value for value, _ in GRAPH_LAYOUT_OPTIONS}:
+        raise PreventUpdate
+    return layout
+
+
+@callback(
     [
         Output('edit-floater-create', 'style'),
         Output('edit-floater-pages', 'style'),
@@ -3216,6 +3246,7 @@ def render_dashboard_tabs(pages, edit_mode):
         Output('page-name-input', 'value'),
         Output('page-icon-input', 'value'),
         Output({'type': 'split-column-control', 'index': dash.dependencies.ALL}, 'style'),
+        Output({'type': 'layout-choice', 'index': dash.dependencies.ALL}, 'style'),
         Output('vertical-count-control', 'style'),
         Output('horizontal-count-control', 'style'),
         Output('grid-dimensions-control', 'style'),
@@ -3263,13 +3294,23 @@ def render_edit_floater_panels(mode, tab=None, pages=None, layout='one',
     horizontal_style = {'display': 'block' if layout == 'horizontal' else 'none'}
     grid_style = {'display': 'block' if layout == 'grid' else 'none'}
     split_style = {'display': 'block' if layout == 'split' else 'none'}
-    columns_count = min(MAX_GRAPHS_PER_PAGE, max(1, int(split_columns or 1)))
+    try:
+        columns_count = min(MAX_GRAPHS_PER_PAGE, max(1, int(split_columns or 1)))
+    except (TypeError, ValueError):
+        columns_count = 1
     split_styles = [
         {'display': 'inline-block' if index < columns_count else 'none',
          'margin': '4px'}
         for index in range(MAX_GRAPHS_PER_PAGE)]
+    layout_styles = [
+        {'border': f"2px solid {BRAND_PRIMARY if value == layout else '#ccc'}",
+         'borderRadius': '6px', 'background': LIGHT_CARD,
+         'color': '#1e1e1e', 'padding': '8px', 'cursor': 'pointer',
+         'minWidth': '76px', 'display': 'flex', 'flexDirection': 'column',
+         'alignItems': 'center', 'fontSize': '12px'}
+        for value, _ in GRAPH_LAYOUT_OPTIONS]
     return (*styles, page_title, add_style, edit_style, delete_style,
-            page_name, page_icon, split_styles, vertical_style,
+            page_name, page_icon, split_styles, layout_styles, vertical_style,
             horizontal_style, grid_style, split_style)
 
 
@@ -3695,7 +3736,7 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
 
 @callback(
     [
-        Output('graph-layout', 'value'),
+        Output('graph-layout', 'value', allow_duplicate=True),
         Output('graph-rows', 'value'),
         Output('graph-columns', 'value'),
         Output('graph-page', 'value'),
@@ -3706,6 +3747,7 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         Output({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     ],
     [Input('config-command', 'data')],
+    prevent_initial_call=True,
 )
 def apply_config_layout(command):
     """Restore the layout controls carried by an imported configuration."""
@@ -3714,7 +3756,9 @@ def apply_config_layout(command):
     layout = command['config'].get('layout') or {}
     legacy = tuple(layout.get(key, no_update) for key in
                    ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
-    split_counts = list(layout.get('graph-split-counts', [2, 2]))[:MAX_GRAPHS_PER_PAGE]
+    raw_counts = layout.get('graph-split-counts', [2, 2])
+    split_counts = (list(raw_counts) if isinstance(raw_counts, list) else [2, 2])[
+        :MAX_GRAPHS_PER_PAGE]
     split_columns = min(MAX_GRAPHS_PER_PAGE,
                         max(1, int(layout.get('graph-split-columns', 2) or 1)))
     split_counts.extend([2] * (split_columns - len(split_counts)))
