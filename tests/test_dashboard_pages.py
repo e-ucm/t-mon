@@ -370,7 +370,8 @@ def test_dashboard_layout_exposes_page_and_config_controls():
 def test_new_labels_exist_in_every_language():
     keys = [
         "visual.open", "visual.add", "visual.game", "visual.mode.single",
-        "page.add", "page.rename", "page.delete", "config.export",
+        "page.add", "page.rename", "page.delete", "page.layout.choose",
+        "page.layout.edit", "config.export",
         "config.import", "config.save", "config.load", "config.confirm",
         "config.replace", "config.append", "filter.values", "filter.hidden",
         "filter.name", "filter.target_tab",

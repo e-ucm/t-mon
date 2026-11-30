@@ -99,6 +99,8 @@
   "page.delete": "Delete page",
   "page.name": "Page name",
   "page.icon": "Page icon",
+  "page.layout.choose": "Choose a layout",
+  "page.layout.edit": "Edit layout",
   "page.icon.document": "Document",
   "page.icon.chart": "Chart",
   "page.icon.bar_chart": "Bar chart",

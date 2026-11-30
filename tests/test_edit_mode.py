@@ -2,7 +2,7 @@
 import dash
 import pandas as pd
 import pytest
-from dash import dcc, html
+from dash import dcc, html, no_update
 
 import TMonWidgets
 from TMonWidgets import I18n, TMonWidget
@@ -307,14 +307,13 @@ def test_page_editor_label_depends_on_create_or_edit_context():
 def test_page_icon_selector_displays_translated_icon_images():
     panel = TMonWidget.edit_floater_pages_panel()
     icons = [node for node in _walk(panel)
-             if isinstance(node, dcc.RadioItems)
-             and getattr(node, 'id', None) == 'page-icon-input']
-    assert len(icons) == 1
-    assert len(icons[0].options) == 9
-    assert all(option['label'].src.startswith('data:image/svg+xml;base64,')
-               for option in icons[0].options)
-    assert all(option['label'].title
-               for option in icons[0].options)
+             if isinstance(node, html.Button)
+             and isinstance(getattr(node, 'id', None), dict)
+             and node.id.get('type') == 'page-icon-option']
+    assert len(icons) == 9
+    assert all(node.children.src.startswith('data:image/svg+xml;base64,')
+               for node in icons)
+    assert all(node.children.title for node in icons)
 
 
 def test_layout_choices_show_visual_previews():
@@ -330,12 +329,35 @@ def test_layout_choice_click_selects_layout(monkeypatch):
     assert TMonWidget.select_graph_layout([0, 0, 0, 1, 0]) == 'grid'
 
 
+def test_icon_selection_updates_icon_store_and_existing_page(monkeypatch):
+    icon = TMonWidget.PAGE_ICON_OPTIONS[1][0]
+    import json
+    _ctx(monkeypatch,
+         json.dumps({'index': icon, 'type': 'page-icon-option'}) + '.n_clicks')
+    pages = [{'id': 'p1', 'name': 'Page', 'icon': TMonWidget.DEFAULT_TAB_ICON_PATH,
+              'charts': [], 'filters': []}]
+    selected, updated_pages = TMonWidget.select_page_icon([1], 'edit-page', pages,
+                                                          'page:p1')
+    assert selected == icon
+    assert updated_pages[0]['icon'] == icon
+    assert pages[0]['icon'] == TMonWidget.DEFAULT_TAB_ICON_PATH
+
+
+def test_page_name_is_prefilled_only_on_editor_context_changes():
+    pages = [{'id': 'p1', 'name': 'Existing page', 'icon':
+              TMonWidget.DEFAULT_TAB_ICON_PATH, 'charts': [], 'filters': []}]
+    assert TMonWidget.prefill_page_name('edit-page', 'page:p1', pages) == 'Existing page'
+    assert TMonWidget.prefill_page_name('edit-page', 'page:missing', pages) == ''
+    assert TMonWidget.prefill_page_name('new-page', 'page:p1', pages) == ''
+    assert TMonWidget.prefill_page_name('create', 'page:p1', pages) is no_update
+
+
 def test_layout_controls_are_specific_to_selected_layout():
     controls = TMonWidget.render_edit_floater_panels(
         'new-page', layout='grid', split_columns=3)
+    assert controls[7][0]['border'].endswith('#078493')
+    assert controls[8] == I18n.t('page.layout.choose')
     assert controls[9][0]['display'] == 'inline-block'
-    assert controls[9][2]['display'] == 'inline-block'
-    assert controls[9][3]['display'] == 'none'
     assert controls[10][3]['border'].endswith('#078493')
     assert controls[11] == {'display': 'none'}
     assert controls[12] == {'display': 'none'}
@@ -354,8 +376,9 @@ def test_each_section_panel_holds_its_controls():
         return None
 
     panels = {
-        'edit-floater-pages': ('page-name-input', 'page-add', 'page-rename',
-                               'page-delete'),
+        'edit-floater-pages': ('page-name-input', 'page-icon-input', 'page-add',
+                               'page-rename', 'page-delete', 'page-icon-options',
+                               'page-layout-title'),
         'edit-floater-layout-section': ('graph-layout', 'graph-rows', 'graph-columns',
                                 'graph-page', 'graph-vertical-count',
                                 'graph-horizontal-count', 'graph-split-columns',

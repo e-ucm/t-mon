@@ -99,6 +99,8 @@
   "page.delete": "Eliminar página",
   "page.name": "Nombre de la página",
   "page.icon": "Icono de página",
+  "page.layout.choose": "Elegir una disposición",
+  "page.layout.edit": "Editar disposición",
   "page.icon.document": "Documento",
   "page.icon.chart": "Gráfico",
   "page.icon.bar_chart": "Gráfico de barras",

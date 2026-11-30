@@ -1598,7 +1598,7 @@ def _pattern_index(prop_id, suffix):
         State('t-mon-tabs', 'value'),
         State('edit-floater-target', 'data'),
         State('page-name-input', 'value'),
-        State('page-icon-input', 'value'),
+        State('page-icon-input', 'data'),
         State('item-kind', 'value'),
         State('item-chart-type', 'value'),
         State('item-column', 'value'),
@@ -1713,8 +1713,9 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         status = I18n.t('visual.added')
     elif 'page-rename' in triggered_prop_id and int(page_rename_n or 0) > 0:
         page = page_by_key(pages, key)
-        if page is not None and page_name:
-            page['name'] = str(page_name)[:80]
+        if page is not None:
+            if page_name:
+                page['name'] = str(page_name)[:80]
             page['icon'] = page_icon or page.get('icon') or DEFAULT_TAB_ICON_PATH
             status = I18n.t('visual.added')
     elif 'page-delete' in triggered_prop_id and page_delete_n and max(page_delete_n) > 0:
@@ -2720,6 +2721,19 @@ def edit_floater_create_panel():
     )
 
 
+PAGE_ICON_OPTIONS = [
+    ('M12 5v14M5 12h14', 'page.icon.document'),
+    ('M12 2L2 7l10 5 10-5-10-5z', 'page.icon.chart'),
+    ('M2 12h20l-5-5-5-5-5 5-5 5z', 'page.icon.bar_chart'),
+    ('M12 2L2 12l10 10 10-10z', 'page.icon.pie_chart'),
+    ('M2 3h20v14H2z', 'page.icon.table'),
+    ('M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z', 'page.icon.chart_circle'),
+    ('M14 2H6c-1.1 0-1.99.9-1.99 2L4 14c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm0-3h-3V6h2V5H8V3H6v6H2v2h18V8H6z', 'page.icon.dashboard'),
+    ('M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6v-2h12v2zm0-4H6V8l6 4 6-4v6z', 'page.icon.board'),
+    ('M5 5h14v3H5zM5 9h14v5H5zM5 16h14v3H5z', 'page.icon.layers'),
+]
+
+
 def edit_floater_pages_panel():
     """Page title and layout together, used on create and on Edit page.
 
@@ -2728,17 +2742,6 @@ def edit_floater_pages_panel():
     (ADR 0024).
     """
     label_style = {'fontSize': 12, 'marginRight': '4px'}
-    ICON_OPTIONS = [
-        ('M12 5v14M5 12h14', 'page.icon.document'),
-        ('M12 2L2 7l10 5 10-5-10-5z', 'page.icon.chart'),
-        ('M2 12h20l-5-5-5-5-5 5-5 5z', 'page.icon.bar_chart'),
-        ('M12 2L2 12l10 10 10-10z', 'page.icon.pie_chart'),
-        ('M2 3h20v14H2z', 'page.icon.table'),
-        ('M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z', 'page.icon.chart_circle'),
-        ('M14 2H6c-1.1 0-1.99.9-1.99 2L4 14c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm0-3h-3V6h2V5H8V3H6v6H2v2h18V8H6z', 'page.icon.dashboard'),
-        ('M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6v-2h12v2zm0-4H6V8l6 4 6-4v6z', 'page.icon.board'),
-        ('M5 5h14v3H5zM5 9h14v5H5zM5 16h14v3H5z', 'page.icon.layers'),
-    ]
     return html.Div(
         id='edit-floater-pages', style={'display': 'none'},
         children=[
@@ -2750,22 +2753,21 @@ def edit_floater_pages_panel():
                           placeholder=I18n.t('page.name'),
                           style={'width': '200px', 'marginRight': '6px'}),
                 html.Span(I18n.t('page.icon'), style={'marginRight': '6px'}),
-                dcc.RadioItems(
-                    id='page-icon-input',
-                    options=[{
-                        'label': html.Img(
-                            src=tab_icon(path), alt=I18n.t(label_key),
-                            title=I18n.t(label_key),
-                            style={'width': '22px', 'height': '22px'}),
-                        'value': path,
-                    } for path, label_key in ICON_OPTIONS],
-                    value=DEFAULT_TAB_ICON_PATH,
-                    labelStyle={'display': 'inline-flex', 'alignItems': 'center',
-                                'justifyContent': 'center', 'padding': '7px',
-                                'margin': '2px', 'border': '1px solid #ccc',
-                                'borderRadius': '5px', 'cursor': 'pointer'},
-                    style={'display': 'inline-flex', 'flexWrap': 'wrap',
-                           'maxWidth': '250px', 'verticalAlign': 'middle'}),
+                html.Div([
+                    html.Button(
+                        html.Img(src=tab_icon(path), alt=I18n.t(label_key),
+                                 title=I18n.t(label_key),
+                                 style={'width': '22px', 'height': '22px'}),
+                        id={'type': 'page-icon-option', 'index': path},
+                        n_clicks=0,
+                        style={'border': '2px solid #ccc', 'borderRadius': '5px',
+                               'background': '#fff', 'padding': '7px',
+                               'margin': '2px', 'cursor': 'pointer'})
+                    for path, label_key in PAGE_ICON_OPTIONS
+                ], id='page-icon-options',
+                   style={'display': 'inline-flex', 'flexWrap': 'wrap',
+                          'maxWidth': '250px', 'verticalAlign': 'middle'}),
+                dcc.Store(id='page-icon-input', data=DEFAULT_TAB_ICON_PATH),
                 html.Button(I18n.t('page.add'), id='page-add', n_clicks=0,
                             style={'marginRight': '4px'}),
                 html.Button(I18n.t('page.edit'), id='page-rename', n_clicks=0,
@@ -2777,7 +2779,8 @@ def edit_floater_pages_panel():
                       'borderBottom': f'1px solid {BRAND_SOFT}',
                       'paddingBottom': '10px'}),
             html.Div(id='edit-floater-layout-section', children=[
-                html.H3(I18n.t('edit.layout'), style={'marginTop': 0}),
+                html.H3(I18n.t('page.layout.choose'), id='page-layout-title',
+                        style={'marginTop': 0}),
                 html.Div([
                     html.Span(I18n.t('graphs.layout'), style={
                         **label_style, 'display': 'block', 'marginBottom': '8px'}),
@@ -2841,11 +2844,8 @@ def edit_floater_pages_panel():
                             for index in range(MAX_GRAPHS_PER_PAGE)
                         ], id='graph-split-counts'),
                     ], id='split-dimensions-control', style={'display': 'none'}),
-                    html.Div([
-                        html.Span(I18n.t('graphs.page'), style=label_style),
-                        dcc.Input(id='graph-page', type='number', min=1, value=1,
-                                  style={'width': '60px'}),
-                    ], style={'marginTop': '8px'}),
+                    dcc.Input(id='graph-page', type='number', min=1, value=1,
+                              style={'display': 'none'}),
                     dcc.Store(id='graph-split-counts-data', data=[2, 2]),
                 ]),
             ]),
@@ -3252,8 +3252,8 @@ def select_graph_layout(clicks):
         Output('page-add', 'style'),
         Output('page-rename', 'style'),
         Output({'type': 'page-delete', 'index': 'current'}, 'style'),
-        Output('page-name-input', 'value'),
-        Output('page-icon-input', 'value'),
+        Output({'type': 'page-icon-option', 'index': dash.dependencies.ALL}, 'style'),
+        Output('page-layout-title', 'children'),
         Output({'type': 'split-column-control', 'index': dash.dependencies.ALL}, 'style'),
         Output({'type': 'layout-choice', 'index': dash.dependencies.ALL}, 'style'),
         Output('vertical-count-control', 'style'),
@@ -3261,48 +3261,53 @@ def select_graph_layout(clicks):
         Output('grid-dimensions-control', 'style'),
         Output('split-dimensions-control', 'style'),
     ],
-    [Input('edit-floater-mode', 'data'),
-     Input('t-mon-tabs', 'value'),
-     Input('dashboard-pages', 'data'),
-     Input('graph-layout', 'value'),
-     Input('graph-split-columns', 'value'),
-     Input('graph-vertical-count', 'value'),
-     Input('graph-horizontal-count', 'value'),
-     Input({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value')],
+    [
+        Input('edit-floater-mode', 'data'),
+        Input('t-mon-tabs', 'value'),
+        Input('dashboard-pages', 'data'),
+        Input('graph-layout', 'value'),
+        Input('graph-split-columns', 'value'),
+        Input('graph-vertical-count', 'value'),
+        Input('graph-horizontal-count', 'value'),
+        Input({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
+        Input('page-icon-input', 'data'),
+    ],
+    prevent_initial_call='initial_duplicate',
 )
 def render_edit_floater_panels(mode, tab=None, pages=None, layout='one',
                                split_columns=2, vertical_count=3,
-                               horizontal_count=2, split_counts=None):
-    """Show the right panel and set the page editor controls for its context.
-
-    Page title and layout share one panel; 'layout' is an alias for it so the
-    Edit layout button opens the same controls.
-    """
-    active = ('pages' if mode in ('layout', 'new-page', 'edit-page') else mode)
-    panels = ('create', 'pages', 'config')
+                               horizontal_count=2, split_counts=None,
+                               page_icon=DEFAULT_TAB_ICON_PATH):
+    """Show the appropriate page editor controls for the new/edit context."""
+    active = 'pages' if mode in ('layout', 'new-page', 'edit-page') else mode
     styles = tuple(_MODAL_VISIBLE if active == panel else _MODAL_HIDDEN
-                   for panel in panels)
+                   for panel in ('create', 'pages', 'config'))
     page = page_by_key(pages, tab) if isinstance(tab, str) else None
-    is_new_page = mode == 'new-page' or (mode == 'pages' and page is None)
-    page_title = I18n.t('page.new' if is_new_page else 'page.edit')
-    if mode == 'new-page':
-        page_title = I18n.t('page.new')
-    elif mode == 'edit-page':
-        page_title = I18n.t('page.edit')
+    is_new_page = mode in ('new-page', 'pages') and (mode == 'new-page' or page is None)
+    title = I18n.t('page.new' if is_new_page else 'page.edit')
+    layout_title = I18n.t('page.layout.choose' if is_new_page else 'page.layout.edit')
     add_style = {'display': 'inline-block' if is_new_page else 'none',
                  'marginRight': '4px'}
     edit_style = {'display': 'inline-block' if not is_new_page else 'none',
                   'marginRight': '4px'}
     delete_style = {'display': 'inline-block' if not is_new_page else 'none'}
+    try:
+        triggered = dash.callback_context.triggered or []
+    except dash.exceptions.MissingCallbackContextException:
+        triggered = []
+    context_changed = any(
+        entry.get('prop_id', '').startswith(('edit-floater-mode.', 't-mon-tabs.'))
+        for entry in triggered)
     page_name = (page.get('name') if page is not None and mode == 'edit-page'
-                 else '')
-    page_icon = (page.get('icon') or DEFAULT_TAB_ICON_PATH
-                 if page is not None and mode == 'edit-page'
-                 else DEFAULT_TAB_ICON_PATH)
-    vertical_style = {'display': 'block' if layout == 'vertical' else 'none'}
-    horizontal_style = {'display': 'block' if layout == 'horizontal' else 'none'}
-    grid_style = {'display': 'block' if layout == 'grid' else 'none'}
-    split_style = {'display': 'block' if layout == 'split' else 'none'}
+                 else '') if context_changed or mode in ('new-page', 'pages') else no_update
+    selected_icon = (page.get('icon') or DEFAULT_TAB_ICON_PATH
+                     if page is not None and mode == 'edit-page'
+                     else page_icon or DEFAULT_TAB_ICON_PATH)
+    icon_styles = [
+        {'border': f"2px solid {BRAND_PRIMARY if path == selected_icon else '#ccc'}",
+         'borderRadius': '5px', 'background': '#fff', 'padding': '7px',
+         'margin': '2px', 'cursor': 'pointer'}
+        for path, _ in PAGE_ICON_OPTIONS]
     try:
         columns_count = min(MAX_GRAPHS_PER_PAGE, max(1, int(split_columns or 1)))
     except (TypeError, ValueError):
@@ -3318,9 +3323,60 @@ def render_edit_floater_panels(mode, tab=None, pages=None, layout='one',
          'minWidth': '76px', 'display': 'flex', 'flexDirection': 'column',
          'alignItems': 'center', 'fontSize': '12px'}
         for value, _ in GRAPH_LAYOUT_OPTIONS]
-    return (*styles, page_title, add_style, edit_style, delete_style,
-            page_name, page_icon, split_styles, layout_styles, vertical_style,
-            horizontal_style, grid_style, split_style)
+    visibility = (
+        {'display': 'block' if layout == 'vertical' else 'none'},
+        {'display': 'block' if layout == 'horizontal' else 'none'},
+        {'display': 'block' if layout == 'grid' else 'none'},
+        {'display': 'block' if layout == 'split' else 'none'},
+    )
+    return (*styles, title, add_style, edit_style, delete_style,
+            icon_styles, layout_title, split_styles,
+            layout_styles, *visibility)
+
+
+@callback(
+    Output('page-name-input', 'value'),
+    [Input('edit-floater-mode', 'data'), Input('t-mon-tabs', 'value')],
+    State('dashboard-pages', 'data'),
+    prevent_initial_call=True,
+)
+def prefill_page_name(mode, tab, pages):
+    """Prefill the name only when opening or changing the page editor context."""
+    if mode == 'edit-page':
+        page = page_by_key(pages, tab) if isinstance(tab, str) else None
+        return page.get('name', '') if page is not None else ''
+    if mode == 'new-page':
+        return ''
+    return no_update
+
+
+@callback(
+    [Output('page-icon-input', 'data'),
+     Output('dashboard-pages', 'data', allow_duplicate=True)],
+    Input({'type': 'page-icon-option', 'index': dash.dependencies.ALL}, 'n_clicks'),
+    State('edit-floater-mode', 'data'),
+    State('dashboard-pages', 'data'),
+    State('t-mon-tabs', 'value'),
+    prevent_initial_call=True,
+)
+def select_page_icon(clicks, mode, pages, tab):
+    """Store the icon chosen by clicking one of the visible icon buttons."""
+    triggered = dash.callback_context.triggered
+    if not triggered or not triggered[0].get('prop_id'):
+        raise PreventUpdate
+    if not int(triggered[0].get('value') or 0):
+        raise PreventUpdate
+    icon = _pattern_index(triggered[0]['prop_id'], '.n_clicks')
+    if icon not in {path for path, _ in PAGE_ICON_OPTIONS}:
+        raise PreventUpdate
+    if mode == 'edit-page':
+        updated = [dict(item) for item in pages or []]
+        page = page_by_key(updated, tab) if isinstance(tab, str) else None
+        if page is not None:
+            next(page_item for page_item in updated
+                 if str(page_item.get('id')) == str(page.get('id')))['icon'] = icon
+            return icon, updated
+    return icon, no_update
 
 
 @callback(
@@ -3809,7 +3865,6 @@ def apply_config_layout(command):
         State('graph-layout', 'value'),
         State('graph-rows', 'value'),
         State('graph-columns', 'value'),
-        State('graph-page', 'value'),
         State('graph-vertical-count', 'value'),
         State('graph-horizontal-count', 'value'),
         State('graph-split-columns', 'value'),
@@ -3839,7 +3894,7 @@ def handle_config_actions(export_n, save_n, import_contents, load_n, delete_n,
             charts, filters, pages,
             {
                 'graph-layout': graph_layout, 'graph-rows': graph_rows,
-                'graph-columns': graph_columns, 'graph-page': graph_page,
+                'graph-columns': graph_columns, 'graph-page': 1,
                 'graph-vertical-count': vertical_count,
                 'graph-horizontal-count': horizontal_count,
                 'graph-split-columns': split_columns,
