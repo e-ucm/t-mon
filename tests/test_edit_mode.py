@@ -351,6 +351,53 @@ def test_layout_slot_click_targets_its_page(monkeypatch):
     assert result[8] is None
 
 
+def test_player_and_activity_general_filters_are_only_on_xapi_data(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'a'}, 'object': {'id': 'x'},
+         'verb': {'id': 'http://example.com/verb'}},
+    ])
+    for tab, expected in (('xapi_data', {'player', 'activity'}),
+                          ('home_tab', set())):
+        bar = TMonWidget.render_top_filter_bar(
+            tab, [], [], {}, [], None, False, {'display': 'block'})
+        ids = [getattr(node, 'id', None) for node in _walk(bar)]
+        found = {identifier.get('index') for identifier in ids
+                 if isinstance(identifier, dict)
+                 and identifier.get('type') == 'definition-filter'}
+        assert found == expected
+
+
+def test_activity_filters_are_visible_only_on_xapi_data(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'context': {'contextActivities': {'grouping': [
+            {'id': 'http://example.com/api/activities/1'}]}}},
+        {'context': {'contextActivities': {'grouping': [
+            {'id': 'http://example.com/api/activities/2'}]}}},
+    ])
+    buttons, style, _ = TMonWidget.render_activity_filter([], None, 'xapi_data')
+    assert len(buttons) == 2
+    assert style == {'display': 'block'}
+
+    for tab in ('home_tab', 'page:p1', None):
+        buttons, style, info = TMonWidget.render_activity_filter([], None, tab)
+        assert buttons == []
+        assert style == {'display': 'none'}
+        assert info == ''
+
+
+def test_edit_page_button_is_hidden_on_home_and_xapi_tabs(monkeypatch):
+    for tab in ('home_tab', 'xapi_data'):
+        _ctx(monkeypatch, 'edit-toggle.n_clicks')
+        result = TMonWidget.toggle_edit_floater(
+            1, 0, 0, 0, [], [], 0, 0, [], [], 0, tab, False)
+        assert result[2] == {'display': 'none'}
+
+    _ctx(monkeypatch, 'edit-toggle.n_clicks')
+    result = TMonWidget.toggle_edit_floater(
+        1, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', False)
+    assert result[2] == {'marginLeft': '6px'}
+
+
 def test_top_bar_shows_all_filters_and_the_filter_add_slot(monkeypatch):
     from TMonWidgets.MultiSelector import normalise_filter
 

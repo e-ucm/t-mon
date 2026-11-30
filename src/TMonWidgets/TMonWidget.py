@@ -1464,16 +1464,19 @@ def update_activity_filter(button_n_clicks, all_n_clicks, none_n_clicks, lrs_dat
         Input('activity-filter-hidden', 'data'),
         # New statements may name an activity that was not there to draw a button for.
         Input("lrs-data-version", "data"),
+        Input('t-mon-tabs', 'value'),
     ]
 )
-def render_activity_filter(hidden, lrs_data_version):
+def render_activity_filter(hidden, lrs_data_version, tab=None):
     """
-    Draw the row of activity buttons for the statements currently loaded.
+    Draw the activity buttons only on the xAPI data tab.
 
     The buttons are built from the data rather than from a list kept alongside it, so
     the row always offers exactly the activities there is something to choose between,
     and one whose first statement has just arrived is there to be chosen.
     """
+    if tab != DefaultDashboard.XAPI_TAB_ID or not TMonWidgets.xapiData:
+        return [], {'display': 'none'}, ''
     known = statements_activity_ids(TMonWidgets.xapiData)
     if len(known) < MIN_ACTIVITIES_TO_CHOOSE:
         return [], {'display': 'none'}, ''
@@ -3266,18 +3269,22 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
     def btn_style(active):
         return {'display': 'none'} if not active else {'marginLeft': '6px'}
 
+    def page_btn_style(active, current_tab):
+        hidden_tab = current_tab in ('home_tab', DefaultDashboard.XAPI_TAB_ID)
+        return {'display': 'none'} if not active or hidden_tab else {'marginLeft': '6px'}
+
     def open_panel(mode, kind=None):
         # Turning a panel on also switches edit mode on: show the edit buttons
         # and the tab (+), then reveal the floater.
         return (True,
                 I18n.t('edit.mode.disable'),
-                btn_style(True), btn_style(True),
+                page_btn_style(True, tab), btn_style(True),
                 tab_style(True), _FLOATER_VISIBLE, mode, None, None, kind)
 
     def close_panel():
         # Closing the floater keeps edit mode on but hides the window; buttons
         # and tab reflect the current edit mode.
-        return (on, no_update, btn_style(on), btn_style(on),
+        return (on, no_update, page_btn_style(on, tab), btn_style(on),
                 tab_style(on), _FLOATER_HIDDEN, None, None, None, None)
 
     if clicked('edit-toggle.n_clicks'):
@@ -3286,7 +3293,7 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         on = not on
         return (on,
                 I18n.t('edit.mode.disable' if on else 'edit.mode.enable'),
-                btn_style(on), btn_style(on),
+                page_btn_style(on, tab), btn_style(on),
                 tab_style(on), _FLOATER_HIDDEN, None, None, None, None)
     if (clicked('edit-floater-close.n_clicks') and int(close_n or 0) > 0
             or clicked('item-cancel.n_clicks') and int(cancel_n or 0) > 0):
