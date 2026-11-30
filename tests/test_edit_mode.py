@@ -307,10 +307,9 @@ def test_page_editor_label_depends_on_create_or_edit_context():
 def test_layout_choices_show_visual_previews():
     preview = TMonWidget.layout_preview('grid')
     rows = preview.children
-    assert len(rows) == 2
-    assert len(rows[0].children) == 2
-    assert len(rows[1].children) == 1
-    assert len(TMonWidget.layout_preview('horizontal').children[0].children) == 3
+    assert len(rows) == 3
+    assert all(len(row.children) == 2 for row in rows)
+    assert len(TMonWidget.layout_preview('horizontal').children[0].children) == 2
 
 
 def test_each_section_panel_holds_its_controls():
@@ -327,7 +326,9 @@ def test_each_section_panel_holds_its_controls():
         'edit-floater-pages': ('page-name-input', 'page-add', 'page-rename',
                                'page-delete'),
         'edit-floater-layout-section': ('graph-layout', 'graph-rows', 'graph-columns',
-                                'graph-page', 'graph-split-x', 'graph-split-y'),
+                                'graph-page', 'graph-vertical-count',
+                                'graph-horizontal-count', 'graph-split-columns',
+                                'graph-split-counts'),
         'edit-floater-config': ('config-name-input', 'config-save', 'config-load',
                                 'config-export', 'config-import'),
     }

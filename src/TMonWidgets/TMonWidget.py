@@ -1933,11 +1933,13 @@ def filterObjectIdDependingTab(df, value, tab):
     State('url', 'pathname'),
     State('url-t-mon', 'pathname'),
     Input('graph-layout', 'value'),
+    Input('graph-vertical-count', 'value'),
+    Input('graph-horizontal-count', 'value'),
     Input('graph-rows', 'value'),
     Input('graph-columns', 'value'),
     Input('graph-page', 'value'),
-    Input('graph-split-x', 'value'),
-    Input('graph-split-y', 'value'),
+    Input('graph-split-columns', 'value'),
+    Input({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     # The filters of the open page and the named pages the user has made. Both
     # are reads here: the stores have a single writer in update_page_state.
     Input('page-filters', 'data'),
@@ -1953,9 +1955,11 @@ def filterObjectIdDependingTab(df, value, tab):
 )
 def update_output(tab, lrs_data_version=None, hidden_activities=None, created_charts=None,
                   panel_style=None, simlet_name=None, session_name=None,
-                  app_path=None, graph_layout='one', graph_rows=3,
-                  graph_columns=2, graph_page=1, split_x=2, split_y=2,
-                  page_filters=None, dashboard_pages=None, definition_filter_values=None,
+                  app_path=None, graph_layout='one', vertical_count=3,
+                  horizontal_count=2, graph_rows=3, graph_columns=2,
+                  graph_page=1, split_columns=2, split_counts=None,
+                  page_filters=None, dashboard_pages=None,
+                  definition_filter_values=None,
                   edit_mode=False, default_overrides=None, current_pathname=None):
     ctx = dash.callback_context
     triggered=ctx.triggered
@@ -2133,11 +2137,15 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             graph_rows = arrangement['graph-rows']
             graph_columns = arrangement['graph-columns']
             graph_page = arrangement['graph-page']
-            split_x = arrangement['graph-split-x']
-            split_y = arrangement['graph-split-y']
+            split_columns = arrangement.get('graph-split-columns', 2)
+            split_counts = arrangement.get('graph-split-counts', [2, 2])
+        if graph_layout == 'vertical':
+            graph_rows = vertical_count
+        elif graph_layout == 'horizontal':
+            graph_columns = horizontal_count
         tab_content = arrange_graphs(
             tab_content, graph_layout, graph_rows, graph_columns, graph_page,
-            split_x, split_y)
+            split_columns, split_counts)
         # Changing tabs in edit mode must not churn the URL: publishing a new
         # query string here would re-run the URL sync and drop the tab the
         # user just chose, which made the dashboard look stuck on the previous
@@ -2423,7 +2431,7 @@ def layout_preview(layout):
     elif layout == 'vertical':
         rows = [['1'], ['2'], ['3']]
     elif layout == 'horizontal':
-        rows = [['1', '2', '3']]
+        rows = [['1', '2']]
     elif layout == 'split':
         return html.Div([
             html.Div([html.Span('1'), html.Span('2')], style={
@@ -2431,8 +2439,8 @@ def layout_preview(layout):
                 'flex': '1'}),
             html.Div([html.Span('3')], style={'flex': '1'}),
         ], style={'display': 'flex', 'gap': '3px', 'width': '54px', 'height': '36px'})
-    else:  # grid: two cells on the first row, one on the second
-        rows = [['1', '2'], ['3']]
+    else:  # grid: three rows by two columns
+        rows = [['1', '2'], ['3', '4'], ['5', '6']]
     return html.Div([
         html.Div([html.Span(number, style={
             'border': f'1px solid {BRAND_PRIMARY}', 'borderRadius': '2px',
@@ -2464,7 +2472,8 @@ def _is_add_slot(item):
             and identifier.get('type') == 'item-add-slot')
 
 
-def arrange_graphs(content, layout, rows, columns, page, split_x=2, split_y=2):
+def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
+                   split_counts=None):
     """
     Lay out a tab's graphs and show at most twelve of them per page.
 
@@ -2496,14 +2505,16 @@ def arrange_graphs(content, layout, rows, columns, page, split_x=2, split_y=2):
         page_size, rows_n = columns_n, 1
     elif layout == 'split':
         try:
-            first = min(MAX_GRAPHS_PER_PAGE, max(0, int(split_x or 0)))
-            second = min(MAX_GRAPHS_PER_PAGE, max(0, int(split_y or 0)))
+            split_columns_n = min(MAX_GRAPHS_PER_PAGE, max(1, int(split_columns or 1)))
+            counts = [min(MAX_GRAPHS_PER_PAGE, max(0, int(value or 0)))
+                      for value in (split_counts or [])[:split_columns_n]]
         except (TypeError, ValueError):
-            first, second = 2, 2
-        if first + second == 0:
-            first = 1
-        page_size = min(MAX_GRAPHS_PER_PAGE, first + second)
-        columns_n = 2
+            split_columns_n, counts = 2, [2, 2]
+        counts.extend([0] * (split_columns_n - len(counts)))
+        if sum(counts) == 0:
+            counts[0] = 1
+        page_size = min(MAX_GRAPHS_PER_PAGE, sum(counts))
+        columns_n = split_columns_n
     else:
         page_size = min(MAX_GRAPHS_PER_PAGE, rows_n * columns_n)
 
@@ -2527,14 +2538,14 @@ def arrange_graphs(content, layout, rows, columns, page, split_x=2, split_y=2):
         item.style = dict(getattr(item, 'style', None) or {},
                           gridColumn='1 / -1')
     if layout == 'split':
-        # One graph stack per column: x in the first, y in the others.
-        first_count = min(first, len(shown))
+        # Each column gets its configured number of graphs, in order.
+        offset = 0
         column_style = {'display': 'flex', 'flexDirection': 'column',
                         'gap': '12px', 'minWidth': 0}
-        children.extend([
-            html.Div(shown[:first_count], style=column_style),
-            html.Div(shown[first_count:], style=column_style),
-        ])
+        for count in counts:
+            children.append(html.Div(shown[offset:offset + count],
+                                     style=column_style))
+            offset += count
     else:
         children.extend(shown)
     if add_slots:
@@ -2769,25 +2780,52 @@ def edit_floater_pages_panel():
                                     'marginRight': '8px', 'marginBottom': '8px',
                                     'cursor': 'pointer'},
                         style={'marginBottom': '12px'}),
-                    html.Span(I18n.t('graphs.rows'), style=label_style),
-                    dcc.Input(id='graph-rows', type='number', min=1,
-                              max=MAX_GRAPHS_PER_PAGE, value=3,
-                              style={'width': '60px', 'marginRight': '10px'}),
-                    html.Span(I18n.t('graphs.columns'), style=label_style),
-                    dcc.Input(id='graph-columns', type='number', min=1,
-                              max=MAX_GRAPHS_PER_PAGE, value=2,
-                              style={'width': '60px', 'marginRight': '10px'}),
-                    html.Span(I18n.t('graphs.page'), style=label_style),
-                    dcc.Input(id='graph-page', type='number', min=1, value=1,
-                              style={'width': '60px'}),
-                    html.Span(I18n.t('graphs.split_x'), style=label_style),
-                    dcc.Input(id='graph-split-x', type='number', min=0,
-                              max=MAX_GRAPHS_PER_PAGE, value=2,
-                              style={'width': '60px', 'marginRight': '10px'}),
-                    html.Span(I18n.t('graphs.split_y'), style=label_style),
-                    dcc.Input(id='graph-split-y', type='number', min=0,
-                              max=MAX_GRAPHS_PER_PAGE, value=2,
-                              style={'width': '60px'}),
+                    html.Div([
+                        html.Span(I18n.t('graphs.rows'), style=label_style),
+                        dcc.Input(id='graph-vertical-count', type='number', min=1,
+                                  max=MAX_GRAPHS_PER_PAGE, value=3,
+                                  style={'width': '60px'}),
+                    ], id='vertical-count-control', style={'display': 'none'}),
+                    html.Div([
+                        html.Span(I18n.t('graphs.columns'), style=label_style),
+                        dcc.Input(id='graph-horizontal-count', type='number', min=1,
+                                  max=MAX_GRAPHS_PER_PAGE, value=2,
+                                  style={'width': '60px'}),
+                    ], id='horizontal-count-control', style={'display': 'none'}),
+                    html.Div([
+                        html.Span(I18n.t('graphs.rows'), style=label_style),
+                        dcc.Input(id='graph-rows', type='number', min=1,
+                                  max=MAX_GRAPHS_PER_PAGE, value=3,
+                                  style={'width': '60px', 'marginRight': '10px'}),
+                        html.Span(I18n.t('graphs.columns'), style=label_style),
+                        dcc.Input(id='graph-columns', type='number', min=1,
+                                  max=MAX_GRAPHS_PER_PAGE, value=2,
+                                  style={'width': '60px'}),
+                    ], id='grid-dimensions-control', style={'display': 'none'}),
+                    html.Div([
+                        html.Span(I18n.t('graphs.columns'), style=label_style),
+                        dcc.Input(id='graph-split-columns', type='number', min=1,
+                                  max=MAX_GRAPHS_PER_PAGE, value=2,
+                                  style={'width': '60px'}),
+                        html.Div([
+                            html.Div([
+                                html.Span(f"{I18n.t('graphs.columns')} {index + 1}: ",
+                                          style={'fontSize': 12, 'marginRight': '4px'}),
+                                dcc.Input(id={'type': 'graph-split-count', 'index': index},
+                                          type='number', min=0,
+                                          max=MAX_GRAPHS_PER_PAGE, value=2,
+                                          style={'width': '60px'}),
+                            ], id={'type': 'split-column-control', 'index': index},
+                               style={'display': 'inline-block', 'margin': '4px'})
+                            for index in range(MAX_GRAPHS_PER_PAGE)
+                        ], id='graph-split-counts'),
+                    ], id='split-dimensions-control', style={'display': 'none'}),
+                    html.Div([
+                        html.Span(I18n.t('graphs.page'), style=label_style),
+                        dcc.Input(id='graph-page', type='number', min=1, value=1,
+                                  style={'width': '60px'}),
+                    ], style={'marginTop': '8px'}),
+                    dcc.Store(id='graph-split-counts-data', data=[2, 2]),
                 ]),
             ]),
         ],
@@ -3177,12 +3215,24 @@ def render_dashboard_tabs(pages, edit_mode):
         Output({'type': 'page-delete', 'index': 'current'}, 'style'),
         Output('page-name-input', 'value'),
         Output('page-icon-input', 'value'),
+        Output({'type': 'split-column-control', 'index': dash.dependencies.ALL}, 'style'),
+        Output('vertical-count-control', 'style'),
+        Output('horizontal-count-control', 'style'),
+        Output('grid-dimensions-control', 'style'),
+        Output('split-dimensions-control', 'style'),
     ],
     [Input('edit-floater-mode', 'data'),
      Input('t-mon-tabs', 'value'),
-     Input('dashboard-pages', 'data')],
+     Input('dashboard-pages', 'data'),
+     Input('graph-layout', 'value'),
+     Input('graph-split-columns', 'value'),
+     Input('graph-vertical-count', 'value'),
+     Input('graph-horizontal-count', 'value'),
+     Input({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value')],
 )
-def render_edit_floater_panels(mode, tab=None, pages=None):
+def render_edit_floater_panels(mode, tab=None, pages=None, layout='one',
+                               split_columns=2, vertical_count=3,
+                               horizontal_count=2, split_counts=None):
     """Show the right panel and set the page editor controls for its context.
 
     Page title and layout share one panel; 'layout' is an alias for it so the
@@ -3209,8 +3259,18 @@ def render_edit_floater_panels(mode, tab=None, pages=None):
     page_icon = (page.get('icon') or DEFAULT_TAB_ICON_PATH
                  if page is not None and mode == 'edit-page'
                  else DEFAULT_TAB_ICON_PATH)
+    vertical_style = {'display': 'block' if layout == 'vertical' else 'none'}
+    horizontal_style = {'display': 'block' if layout == 'horizontal' else 'none'}
+    grid_style = {'display': 'block' if layout == 'grid' else 'none'}
+    split_style = {'display': 'block' if layout == 'split' else 'none'}
+    columns_count = min(MAX_GRAPHS_PER_PAGE, max(1, int(split_columns or 1)))
+    split_styles = [
+        {'display': 'inline-block' if index < columns_count else 'none',
+         'margin': '4px'}
+        for index in range(MAX_GRAPHS_PER_PAGE)]
     return (*styles, page_title, add_style, edit_style, delete_style,
-            page_name, page_icon)
+            page_name, page_icon, split_styles, vertical_style,
+            horizontal_style, grid_style, split_style)
 
 
 @callback(
@@ -3639,8 +3699,11 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         Output('graph-rows', 'value'),
         Output('graph-columns', 'value'),
         Output('graph-page', 'value'),
-        Output('graph-split-x', 'value'),
-        Output('graph-split-y', 'value'),
+        Output('graph-vertical-count', 'value'),
+        Output('graph-horizontal-count', 'value'),
+        Output('graph-split-columns', 'value'),
+        Output('graph-split-counts-data', 'data'),
+        Output({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     ],
     [Input('config-command', 'data')],
 )
@@ -3649,7 +3712,16 @@ def apply_config_layout(command):
     if not command or not command.get('config'):
         raise PreventUpdate
     layout = command['config'].get('layout') or {}
-    return tuple(layout.get(key, no_update) for key in LAYOUT_KEYS)
+    legacy = tuple(layout.get(key, no_update) for key in
+                   ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
+    split_counts = list(layout.get('graph-split-counts', [2, 2]))[:MAX_GRAPHS_PER_PAGE]
+    split_columns = min(MAX_GRAPHS_PER_PAGE,
+                        max(1, int(layout.get('graph-split-columns', 2) or 1)))
+    split_counts.extend([2] * (split_columns - len(split_counts)))
+    return (*legacy, layout.get('graph-vertical-count', 3),
+            layout.get('graph-horizontal-count', 2), split_columns,
+            split_counts, split_counts + [no_update] *
+            (MAX_GRAPHS_PER_PAGE - len(split_counts)))
 
 
 @callback(
@@ -3685,8 +3757,11 @@ def apply_config_layout(command):
         State('graph-rows', 'value'),
         State('graph-columns', 'value'),
         State('graph-page', 'value'),
-        State('graph-split-x', 'value'),
-        State('graph-split-y', 'value'),
+        State('graph-vertical-count', 'value'),
+        State('graph-horizontal-count', 'value'),
+        State('graph-split-columns', 'value'),
+        State('graph-split-counts-data', 'data'),
+        State({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
         State('activity-filter-hidden', 'data'),
         State('default-graph-overrides', 'data'),
     ],
@@ -3695,7 +3770,8 @@ def handle_config_actions(export_n, save_n, import_contents, load_n, delete_n,
                           refresh_n, replace_n, append_n, cancel_n, panel_style,
                           name, selected, pending, charts, filters, pages, tab,
                           graph_layout, graph_rows, graph_columns, graph_page,
-                          split_x, split_y, hidden,
+                          vertical_count, horizontal_count, split_columns,
+                          split_counts_data, split_counts, hidden,
                           default_overrides=None):
     """Export, save, load, delete and import a dashboard configuration."""
     triggered = dash.callback_context.triggered
@@ -3711,7 +3787,10 @@ def handle_config_actions(export_n, save_n, import_contents, load_n, delete_n,
             {
                 'graph-layout': graph_layout, 'graph-rows': graph_rows,
                 'graph-columns': graph_columns, 'graph-page': graph_page,
-                'graph-split-x': split_x, 'graph-split-y': split_y,
+                'graph-vertical-count': vertical_count,
+                'graph-horizontal-count': horizontal_count,
+                'graph-split-columns': split_columns,
+                'graph-split-counts': (split_counts or split_counts_data or []),
             },
             {'actor.name': [], 'object.id': []},
             hidden or [], tab, default_overrides,

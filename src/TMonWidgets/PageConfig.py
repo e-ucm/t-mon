@@ -22,7 +22,8 @@ MAX_PAGES = 12
 MAX_OVERRIDES = 100
 LAYOUT_KEYS = (
     "graph-layout", "graph-rows", "graph-columns", "graph-page",
-    "graph-split-x", "graph-split-y",
+    "graph-split-x", "graph-split-y", "graph-vertical-count",
+    "graph-horizontal-count", "graph-split-columns", "graph-split-counts",
 )
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 

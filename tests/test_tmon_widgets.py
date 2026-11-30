@@ -296,6 +296,22 @@ def test_graph_layout_modes():
     assert horizontal.style['gridTemplateColumns'] == 'repeat(2, minmax(0, 1fr))'
 
 
+def test_graph_layout_counts_choose_visible_vertical_and_horizontal_graphs():
+    vertical = TMonWidget.arrange_graphs(_graph_content(5), 'vertical', 4, 2, 1)
+    horizontal = TMonWidget.arrange_graphs(_graph_content(5), 'horizontal', 3, 4, 1)
+    assert len([c for c in vertical.children if isinstance(c, dcc.Graph)]) == 4
+    assert len([c for c in horizontal.children if isinstance(c, dcc.Graph)]) == 4
+
+
+def test_split_layout_uses_each_column_graph_count():
+    split = TMonWidget.arrange_graphs(
+        _graph_content(6), 'split', 3, 2, 1, split_columns=3,
+        split_counts=[1, 3, 2])
+    columns = [child for child in split.children if isinstance(child, html.Div)]
+    assert len(columns) == 3
+    assert [len(column.children) for column in columns] == [1, 3, 2]
+
+
 def _empty_page_content():
     return html.Div([html.H3('My page')]
                     + TMonWidget.render_page_items(pd.DataFrame(), [], [],
