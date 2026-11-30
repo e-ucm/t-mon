@@ -1715,6 +1715,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         page = page_by_key(pages, key)
         if page is not None and page_name:
             page['name'] = str(page_name)[:80]
+            page['icon'] = page_icon or page.get('icon') or DEFAULT_TAB_ICON_PATH
             status = I18n.t('visual.added')
     elif 'page-delete' in triggered_prop_id and page_delete_n and max(page_delete_n) > 0:
         # A single button deletes the page that is open, not a page named by the
@@ -2415,6 +2416,35 @@ GRAPH_LAYOUT_OPTIONS = [
 MAX_GRAPHS_PER_PAGE = 12
 
 
+def layout_preview(layout):
+    """A compact visual example of the arrangement selected in the page editor."""
+    if layout == 'one':
+        rows = [['1']]
+    elif layout == 'vertical':
+        rows = [['1'], ['2'], ['3']]
+    elif layout == 'horizontal':
+        rows = [['1', '2', '3']]
+    elif layout == 'split':
+        return html.Div([
+            html.Div([html.Span('1'), html.Span('2')], style={
+                'display': 'flex', 'flexDirection': 'column', 'gap': '3px',
+                'flex': '1'}),
+            html.Div([html.Span('3')], style={'flex': '1'}),
+        ], style={'display': 'flex', 'gap': '3px', 'width': '54px', 'height': '36px'})
+    else:  # grid: two cells on the first row, one on the second
+        rows = [['1', '2'], ['3']]
+    return html.Div([
+        html.Div([html.Span(number, style={
+            'border': f'1px solid {BRAND_PRIMARY}', 'borderRadius': '2px',
+            'fontSize': '8px', 'textAlign': 'center', 'lineHeight': '13px',
+            'minWidth': '14px', 'height': '13px', 'boxSizing': 'border-box',
+            'flex': '1'}) for number in row],
+                 style={'display': 'flex', 'gap': '3px'})
+        for row in rows
+    ], style={'display': 'flex', 'flexDirection': 'column', 'gap': '3px',
+              'width': '54px', 'height': '36px', 'justifyContent': 'center'})
+
+
 def _is_graph_item(item):
     """A chart is a bare graph or a wrapper holding one (created charts have a
     title and a remove button beside the figure)."""
@@ -2694,7 +2724,8 @@ def edit_floater_pages_panel():
     return html.Div(
         id='edit-floater-pages', style={'display': 'none'},
         children=[
-            html.H3(I18n.t('edit.page'), style={'marginTop': 0}),
+            html.H3(I18n.t('page.new'), id='edit-floater-page-title',
+                   style={'marginTop': 0}),
             html.Div([
                 html.Span(I18n.t('page.name'), style={'marginRight': '6px'}),
                 dcc.Input(id='page-name-input', type='text',
@@ -2710,7 +2741,7 @@ def edit_floater_pages_panel():
                     style={'width': '160px', 'marginRight': '6px'}),
                 html.Button(I18n.t('page.add'), id='page-add', n_clicks=0,
                             style={'marginRight': '4px'}),
-                html.Button(I18n.t('page.rename'), id='page-rename', n_clicks=0,
+                html.Button(I18n.t('page.edit'), id='page-rename', n_clicks=0,
                             style={'marginRight': '4px'}),
                 html.Button(I18n.t('page.delete'),
                             id={'type': 'page-delete', 'index': 'current'},
@@ -2721,12 +2752,23 @@ def edit_floater_pages_panel():
             html.Div(id='edit-floater-layout-section', children=[
                 html.H3(I18n.t('edit.layout'), style={'marginTop': 0}),
                 html.Div([
-                    html.Span(I18n.t('graphs.layout'), style=label_style),
-                    dcc.Dropdown(
-                        id='graph-layout', clearable=False, value='one',
-                        options=[{'label': I18n.t(key), 'value': value}
+                    html.Span(I18n.t('graphs.layout'), style={
+                        **label_style, 'display': 'block', 'marginBottom': '8px'}),
+                    dcc.RadioItems(
+                        id='graph-layout', value='one',
+                        options=[{'label': html.Div([
+                            html.Span(I18n.t(key), style={'marginBottom': '6px'}),
+                            layout_preview(value),
+                        ], style={'display': 'flex', 'flexDirection': 'column',
+                                  'alignItems': 'center', 'gap': '4px'}),
+                                  'value': value}
                                  for value, key in GRAPH_LAYOUT_OPTIONS],
-                        style={'width': '150px', 'marginRight': '10px'}),
+                        labelStyle={'display': 'inline-flex',
+                                    'border': '1px solid #ccc',
+                                    'borderRadius': '6px', 'padding': '8px',
+                                    'marginRight': '8px', 'marginBottom': '8px',
+                                    'cursor': 'pointer'},
+                        style={'marginBottom': '12px'}),
                     html.Span(I18n.t('graphs.rows'), style=label_style),
                     dcc.Input(id='graph-rows', type='number', min=1,
                               max=MAX_GRAPHS_PER_PAGE, value=3,
@@ -3129,19 +3171,46 @@ def render_dashboard_tabs(pages, edit_mode):
         Output('edit-floater-create', 'style'),
         Output('edit-floater-pages', 'style'),
         Output('edit-floater-config', 'style'),
+        Output('edit-floater-page-title', 'children'),
+        Output('page-add', 'style'),
+        Output('page-rename', 'style'),
+        Output({'type': 'page-delete', 'index': 'current'}, 'style'),
+        Output('page-name-input', 'value'),
+        Output('page-icon-input', 'value'),
     ],
-    [Input('edit-floater-mode', 'data')],
+    [Input('edit-floater-mode', 'data'),
+     Input('t-mon-tabs', 'value'),
+     Input('dashboard-pages', 'data')],
 )
-def render_edit_floater_panels(mode):
-    """Show only the panel the floater was opened for (ADR 0024).
+def render_edit_floater_panels(mode, tab=None, pages=None):
+    """Show the right panel and set the page editor controls for its context.
 
     Page title and layout share one panel; 'layout' is an alias for it so the
     Edit layout button opens the same controls.
     """
-    active = 'pages' if mode == 'layout' else mode
+    active = ('pages' if mode in ('layout', 'new-page', 'edit-page') else mode)
     panels = ('create', 'pages', 'config')
-    return tuple(_MODAL_VISIBLE if active == panel else _MODAL_HIDDEN
-                 for panel in panels)
+    styles = tuple(_MODAL_VISIBLE if active == panel else _MODAL_HIDDEN
+                   for panel in panels)
+    page = page_by_key(pages, tab) if isinstance(tab, str) else None
+    is_new_page = mode == 'new-page' or (mode == 'pages' and page is None)
+    page_title = I18n.t('page.new' if is_new_page else 'page.edit')
+    if mode == 'new-page':
+        page_title = I18n.t('page.new')
+    elif mode == 'edit-page':
+        page_title = I18n.t('page.edit')
+    add_style = {'display': 'inline-block' if is_new_page else 'none',
+                 'marginRight': '4px'}
+    edit_style = {'display': 'inline-block' if not is_new_page else 'none',
+                  'marginRight': '4px'}
+    delete_style = {'display': 'inline-block' if not is_new_page else 'none'}
+    page_name = (page.get('name') if page is not None and mode == 'edit-page'
+                 else '')
+    page_icon = (page.get('icon') or DEFAULT_TAB_ICON_PATH
+                 if page is not None and mode == 'edit-page'
+                 else DEFAULT_TAB_ICON_PATH)
+    return (*styles, page_title, add_style, edit_style, delete_style,
+            page_name, page_icon)
 
 
 @callback(
@@ -3300,12 +3369,12 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         return close_panel()
     if clicked(NEW_TAB_ADD_ID + '.n_clicks') and int(new_tab_n or 0) > 0:
         # Creating a page opens the combined title + layout panel.
-        return open_panel('pages')
+        return open_panel('new-page')
     if clicked('t-mon-tabs.value'):
         # Visiting a tab never opens the floater.
         return close_panel()
     if clicked('edit-page-button.n_clicks') and int(page_n or 0) > 0:
-        return open_panel('pages')
+        return open_panel('edit-page')
     if clicked('edit-config-button.n_clicks') and int(config_n or 0) > 0:
         return open_panel('config')
     if not on:

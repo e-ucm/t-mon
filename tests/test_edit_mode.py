@@ -203,7 +203,7 @@ def test_close_only_closes_the_floater(monkeypatch):
 
 def test_section_buttons_open_their_own_panel(monkeypatch):
     for button, values, expected in (
-        ('edit-page-button.n_clicks', (1, 0), 'pages'),
+        ('edit-page-button.n_clicks', (1, 0), 'edit-page'),
         ('edit-config-button.n_clicks', (0, 1), 'config'),
     ):
         _ctx(monkeypatch, button)
@@ -221,7 +221,7 @@ def test_new_tab_opens_the_combined_page_panel(monkeypatch):
     result = TMonWidget.toggle_edit_floater(
         0, 0, 0, 0, [], [], 0, 0, [], [], 1, None, True)
     assert result[5]['display'] == 'flex'
-    assert result[6] == 'pages'
+    assert result[6] == 'new-page'
 
 
 def test_new_slots_appearing_do_not_open_the_create_panel(monkeypatch):
@@ -276,12 +276,41 @@ def test_close_wins_even_when_another_input_triggered_too(monkeypatch):
 
 def test_floater_shows_only_the_panel_for_its_mode():
     for mode, active in (('create', 'create'), ('pages', 'pages'),
-                         ('layout', 'pages'), ('config', 'config')):
-        styles = TMonWidget.render_edit_floater_panels(mode)
+                         ('layout', 'pages'), ('new-page', 'pages'),
+                         ('edit-page', 'pages'), ('config', 'config')):
+        result = TMonWidget.render_edit_floater_panels(mode)
+        styles = result[:3]
         assert len(styles) == 3
         assert styles[('create', 'pages', 'config').index(active)]['display'] == 'block'
         assert all(s['display'] == 'none' for i, s in enumerate(styles)
                    if i != ('create', 'pages', 'config').index(active))
+
+
+def test_page_editor_label_depends_on_create_or_edit_context():
+    new_page = TMonWidget.render_edit_floater_panels('new-page', 'page:old', [
+        {'id': 'old', 'name': 'Existing', 'charts': [], 'filters': []},
+    ])
+    assert new_page[3] == I18n.t('page.new')
+    assert new_page[4]['display'] == 'inline-block'
+    assert new_page[5]['display'] == 'none'
+    assert new_page[6]['display'] == 'none'
+
+    edit_page = TMonWidget.render_edit_floater_panels('edit-page', 'page:old', [
+        {'id': 'old', 'name': 'Existing', 'charts': [], 'filters': []},
+    ])
+    assert edit_page[3] == I18n.t('page.edit')
+    assert edit_page[4]['display'] == 'none'
+    assert edit_page[5]['display'] == 'inline-block'
+    assert edit_page[6]['display'] == 'inline-block'
+
+
+def test_layout_choices_show_visual_previews():
+    preview = TMonWidget.layout_preview('grid')
+    rows = preview.children
+    assert len(rows) == 2
+    assert len(rows[0].children) == 2
+    assert len(rows[1].children) == 1
+    assert len(TMonWidget.layout_preview('horizontal').children[0].children) == 3
 
 
 def test_each_section_panel_holds_its_controls():
@@ -545,7 +574,7 @@ def test_edit_mode_labels_exist_in_every_language():
         'edit.graph', 'edit.filter', 'edit.new_tab', 'edit.remove_tab',
         'edit.confirm_tab', 'edit.label.title', 'edit.label.x', 'edit.label.y',
         'edit.mode.manage', 'edit.page', 'edit.layout', 'edit.config',
-        'visual.y',
+        'page.new', 'page.edit', 'visual.y',
     ]
     for language in ('en', 'es', 'fr'):
         for key in keys:
