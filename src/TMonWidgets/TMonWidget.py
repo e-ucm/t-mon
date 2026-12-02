@@ -1643,8 +1643,6 @@ def _pattern_index(prop_id, suffix):
         State('default-graph-overrides', 'data'),
         State('url', 'pathname'),
         State('url-t-mon', 'pathname'),
-        State('current-simlet', 'children'),
-        State('current-test', 'children'),
         State('url-t-mon', 'search'),
     ]
 )

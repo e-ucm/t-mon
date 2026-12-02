@@ -154,6 +154,7 @@ def test_page_state_arguments_follow_dash_input_then_state_order():
     import inspect
 
     params = list(inspect.signature(TMonWidget.update_page_state).parameters)
+    assert len(params) == 49
     assert params[:11] == [
         'page_add_n', 'page_rename_n', 'page_delete_n', 'item_add_n',
         'item_remove_n', 'filter_values', 'panel_style', 'config_command',
