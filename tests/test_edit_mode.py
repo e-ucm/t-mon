@@ -225,6 +225,59 @@ def test_new_tab_opens_the_combined_page_panel(monkeypatch):
     assert result[6] == 'new-page'
 
 
+def test_chart_and_filter_slots_open_their_own_form_modes(monkeypatch):
+    _ctx(monkeypatch, '{"index":"page:p1","type":"item-add-slot"}.n_clicks')
+    chart = TMonWidget.toggle_edit_floater(
+        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, 'page:p1', True)
+    assert chart[9] == 'bar'
+
+    _ctx(monkeypatch, '{"index":"p1","type":"filter-add-slot"}.n_clicks')
+    filter_form = TMonWidget.toggle_edit_floater(
+        0, 0, 0, 0, [], [1], 0, 0, [], [], 0, 'page:p1', True)
+    assert filter_form[9] == 'filter-multi'
+
+
+def test_filter_form_exposes_only_filter_mode_options():
+    options = TMonWidget.update_item_kind_options(None, 'filter-multi')
+    assert [option['value'] for option in options] == [
+        'filter-multi', 'filter-single']
+    chart_options = TMonWidget.update_item_kind_options(None, 'bar')
+    assert all(option['value'] not in ('filter-multi', 'filter-single')
+               for option in chart_options)
+
+
+def test_add_and_edit_titles_match_the_item_type():
+    assert TMonWidget.update_item_modal_title(None, 'bar') == (
+        I18n.t('visual.add_visualisation'), I18n.t('visual.add_visualisation'))
+    assert TMonWidget.update_item_modal_title(None, 'filter-single') == (
+        I18n.t('filter.add'), I18n.t('filter.add'))
+    assert TMonWidget.update_item_modal_title(
+        {'index': 'filter:p1:0'}, 'filter-multi') == (
+            I18n.t('edit.filter'), I18n.t('edit.filter'))
+    assert TMonWidget.update_item_modal_title(
+        {'index': 'chart:0'}, 'bar') == (
+            I18n.t('edit.visualisation'), I18n.t('edit.visualisation'))
+
+
+def test_filter_hidden_values_are_only_visible_when_hidden_is_selected(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'a'}, 'object': {'id': 'x'}},
+    ])
+    visible = TMonWidget.update_item_modal_fields(
+        'filter-multi', None, {'display': 'block'}, [], 'actor.name', [])
+    assert visible[14] == {'display': 'none'}  # visualisation fields
+    assert visible[15] == {'display': 'block'}  # filter fields
+    assert visible[16] == {'display': 'block'}  # Hidden checkbox
+    assert visible[17] == {'display': 'none'}  # fixed values hidden until checked
+    assert visible[18] is True  # multi-select values
+
+    hidden = TMonWidget.update_item_modal_fields(
+        'filter-single', None, {'display': 'block'}, [], 'actor.name', ['hidden'])
+    assert hidden[16] == {'display': 'block'}
+    assert hidden[17] == {'display': 'block'}
+    assert hidden[18] is False  # single-select values
+
+
 def test_new_slots_appearing_do_not_open_the_create_panel(monkeypatch):
     # Rendering a new page adds new + slots to an ALL input. A stale click on
     # another slot must not make Dash think one of the new ones was pressed.
@@ -559,7 +612,7 @@ def test_filter_prefill_restores_metadata_and_default_target():
         tab_options=options)
     assert edited[0] == 'filter-single'
     assert edited[1] == 'actor.name'
-    assert edited[8:] == ('Player', ['hidden'], 'p2', ['a'])
+    assert edited[8:] == ('Player', ['hidden'], 'p2', 'a')
     fresh = TMonWidget.prefill_item_modal(
         None, 'filter-multi', 'page:p2', [], [], pages, tab_options=options)
     assert fresh[10] == 'p2'
@@ -574,11 +627,20 @@ def test_popup_is_prefilled_with_the_graph_and_its_labels():
     assert result[3:6] == ('Title', 'X', 'Y')
 
 
-def test_new_tab_button_creates_an_empty_page(monkeypatch):
+def test_new_tab_opens_form_but_only_submit_creates_page(monkeypatch):
     _ctx(monkeypatch, 'new-tab-add.n_clicks')
-    pages, charts, filters, _ = TMonWidget.update_page_state(
+    result = TMonWidget.update_page_state(
         None, None, None, None, None, None,
         {'display': 'block'}, None, None, None, 1,
+        'create_tab', None, 'From the tab',
+        None, None, None, None, None, None,
+        [], [], [], None, None)
+    assert result[0] == []
+
+    _ctx(monkeypatch, 'page-add.n_clicks')
+    pages, _, _, _ = TMonWidget.update_page_state(
+        1, None, None, None, None, None,
+        {'display': 'block'}, None, None, None, 0,
         'create_tab', None, 'From the tab',
         None, None, None, None, None, None,
         [], [], [], None, None)

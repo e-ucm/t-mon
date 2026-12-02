@@ -1745,10 +1745,10 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         # The working copies are the ones written back at the end, so a shared
         # link must fill them too rather than being overwritten by stale ones.
         target_charts, target_filters = charts, filters
-    elif ('page-add' in triggered_prop_id and int(page_add_n or 0) > 0
-          or NEW_TAB_ADD_ID in triggered_prop_id and int(new_tab_n or 0) > 0):
-        # The header button and the + always shown in edit mode create the same
-        # empty named page, so there is only one creation path to maintain.
+    elif 'page-add' in triggered_prop_id and int(page_add_n or 0) > 0:
+        # The + tab only opens the page form. Persist a new page only after the
+        # user submits that form, otherwise one click followed by submit creates
+        # two pages.
         identifier = new_page_id()
         pages.append({
             'id': identifier,
@@ -1867,7 +1867,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 'target_tab': (str(item_filter_target_tab).removeprefix(PAGE_TAB_PREFIX)
                                if item_filter_target_tab else
                                str(target or '').removeprefix(PAGE_TAB_PREFIX)),
-                'values': filter_values,
+                'values': (filter_values if item_filter_hidden
+                           and 'hidden' in item_filter_hidden else []),
             })
             if spec is not None and filter_index is not None:
                 owner_filters[filter_index] = spec
@@ -2733,94 +2734,89 @@ def visual_kind_options():
 
 
 def edit_floater_create_panel():
-    """The create/edit form, keeping the ids the mutation callbacks already use."""
+    """Separate chart and filter forms, sharing stores and save controls."""
     return html.Div(
         id='edit-floater-create', style={'display': 'none'},
         children=[
             html.H3(I18n.t('visual.open'), id='item-modal-title',
                     style={'marginTop': 0}),
-            dcc.Dropdown(id='item-kind', options=visual_kind_options(),
-                         value='bar',
-                         placeholder=I18n.t('visual.open'), clearable=False,
-                         style={'marginBottom': '10px'}),
-            # The game choice only makes sense for the progress figures, and the
-            # column choice only for a generic chart or a filter. A callback
-            # shows the pair that the selected kind needs.
-            html.Div(id='item-game-div', children=[
-                html.Span(I18n.t('visual.game'), style={'marginRight': '6px'}),
-                dcc.Dropdown(id='item-game', options=[], clearable=False),
+            html.Div(id='item-kind-div', children=[
+                dcc.Dropdown(id='item-kind', options=visual_kind_options(),
+                             value='bar', clearable=False),
             ], style={'marginBottom': '10px'}),
             html.Div(id='item-column-div', children=[
                 html.Span(I18n.t('visual.column'), style={'marginRight': '6px'}),
                 dcc.Dropdown(id='item-column', options=[]),
             ], style={'marginBottom': '10px'}),
-            html.Div(id='item-value-div', children=[
-                html.Span(I18n.t('visual.y'), style={'marginRight': '6px'}),
-                dcc.Dropdown(id='item-y', options=[], style={'marginRight': '8px'}),
-                dcc.Dropdown(id='item-aggregation',
-                             options=[{'label': label, 'value': name}
-                                      for name, label in AGGREGATION_LABELS.items()],
-                             value='count', clearable=False),
-            ], style={'display': 'none', 'marginBottom': '10px'}),
-            # Target-based notebook figures offer the relevant activity ids
-            # instead of a column. The callback shows this row only for them.
-            html.Div(id='item-target-div', children=[
-                html.Span(I18n.t('visual.target'), style={'marginRight': '6px'}),
-                dcc.Dropdown(id='item-target', options=[]),
-            ], style={'marginBottom': '10px'}),
-            # Only the progress-change figure has more than one time mode.
-            html.Div(id='item-mode-div', children=[
-                html.Span(I18n.t('visual.option'), style={'marginRight': '6px'}),
-                dcc.Dropdown(id='item-mode', options=[], clearable=False),
-            ], style={'marginBottom': '10px'}),
-            # Kept for the state of the legacy generic chart creator.
-            dcc.Dropdown(id='item-chart-type', options=[
-                {'label': name, 'value': name} for name in CHART_TYPES
-            ], value='bar', style={'display': 'none'}),
-            # User-authored wording lives on the graph spec, not in i18n. These
-            # inputs are shown for charts (creation and editing alike) and hidden
-            # for filters, which have no graph labels.
-            html.Div(id='item-filter-fields-div', children=[
-                html.Div([
-                    html.Span(I18n.t('filter.name'), style={'marginRight': '6px'}),
-                    dcc.Input(id='item-filter-name', type='text',
-                              placeholder=I18n.t('filter.name'),
-                              style={'width': '100%', 'marginBottom': '6px'}),
-                ]),
-                html.Div([
-                    html.Span(I18n.t('filter.target_tab'), style={'marginRight': '6px'}),
-                    dcc.Dropdown(id='item-filter-target-tab', options=[], clearable=False),
-                ], style={'marginBottom': '6px'}),
-                dcc.Checklist(
-                    id='item-filter-hidden',
-                    options=[{'label': I18n.t('filter.hidden'), 'value': 'hidden'}],
-                    value=[], style={'marginBottom': '6px'}),
-                html.Div([
-                    html.Span(I18n.t('filter.values'), style={'marginRight': '6px'}),
-                    dcc.Dropdown(id='item-filter-values', options=[], multi=False),
+            html.Div(id='item-visualisation-fields', children=[
+                html.Div(id='item-game-div', children=[
+                    html.Span(I18n.t('visual.game'), style={'marginRight': '6px'}),
+                    dcc.Dropdown(id='item-game', options=[], clearable=False),
                 ], style={'marginBottom': '10px'}),
-            ], style={'display': 'none', 'marginBottom': '10px'}),
-            html.Div(id='item-labels-div', children=[
-                html.Div([
-                    html.Span(I18n.t('edit.label.title'),
-                              style={'marginRight': '6px'}),
-                    dcc.Input(id='item-title', type='text',
-                              placeholder=I18n.t('edit.label.title'),
-                              style={'width': '100%', 'marginBottom': '6px'}),
-                ]),
-                html.Div([
-                    html.Span(I18n.t('edit.label.x'), style={'marginRight': '6px'}),
-                    dcc.Input(id='item-xlabel', type='text',
-                              placeholder=I18n.t('edit.label.x'),
-                              style={'width': '100%', 'marginBottom': '6px'}),
-                ]),
-                html.Div([
-                    html.Span(I18n.t('edit.label.y'), style={'marginRight': '6px'}),
-                    dcc.Input(id='item-ylabel', type='text',
-                              placeholder=I18n.t('edit.label.y'),
-                              style={'width': '100%', 'marginBottom': '6px'}),
-                ]),
-            ], style={'display': 'none', 'marginBottom': '10px'}),
+                html.Div(id='item-value-div', children=[
+                    html.Span(I18n.t('visual.y'), style={'marginRight': '6px'}),
+                    dcc.Dropdown(id='item-y', options=[], style={'marginRight': '8px'}),
+                    dcc.Dropdown(id='item-aggregation',
+                                 options=[{'label': label, 'value': name}
+                                          for name, label in AGGREGATION_LABELS.items()],
+                                 value='count', clearable=False),
+                ], style={'display': 'none', 'marginBottom': '10px'}),
+                html.Div(id='item-target-div', children=[
+                    html.Span(I18n.t('visual.target'), style={'marginRight': '6px'}),
+                    dcc.Dropdown(id='item-target', options=[]),
+                ], style={'marginBottom': '10px'}),
+                html.Div(id='item-mode-div', children=[
+                    html.Span(I18n.t('visual.option'), style={'marginRight': '6px'}),
+                    dcc.Dropdown(id='item-mode', options=[], clearable=False),
+                ], style={'marginBottom': '10px'}),
+                dcc.Dropdown(id='item-chart-type', options=[
+                    {'label': name, 'value': name} for name in CHART_TYPES
+                ], value='bar', style={'display': 'none'}),
+                html.Div(id='item-labels-div', children=[
+                    html.Div([
+                        html.Span(I18n.t('edit.label.title'), style={'marginRight': '6px'}),
+                        dcc.Input(id='item-title', type='text',
+                                  placeholder=I18n.t('edit.label.title'),
+                                  style={'width': '100%', 'marginBottom': '6px'}),
+                    ]),
+                    html.Div([
+                        html.Span(I18n.t('edit.label.x'), style={'marginRight': '6px'}),
+                        dcc.Input(id='item-xlabel', type='text',
+                                  placeholder=I18n.t('edit.label.x'),
+                                  style={'width': '100%', 'marginBottom': '6px'}),
+                    ]),
+                    html.Div([
+                        html.Span(I18n.t('edit.label.y'), style={'marginRight': '6px'}),
+                        dcc.Input(id='item-ylabel', type='text',
+                                  placeholder=I18n.t('edit.label.y'),
+                                  style={'width': '100%', 'marginBottom': '6px'}),
+                    ]),
+                ], style={'display': 'none', 'marginBottom': '10px'}),
+            ]),
+            html.Div(id='item-filter-fields', children=[
+                html.Div(id='item-filter-fields-div', children=[
+                    html.Div([
+                        html.Span(I18n.t('filter.name'), style={'marginRight': '6px'}),
+                        dcc.Input(id='item-filter-name', type='text',
+                                  placeholder=I18n.t('filter.name'),
+                                  style={'width': '100%', 'marginBottom': '6px'}),
+                    ]),
+                    html.Div([
+                        html.Span(I18n.t('filter.target_tab'), style={'marginRight': '6px'}),
+                        dcc.Dropdown(id='item-filter-target-tab', options=[], clearable=False),
+                    ], style={'marginBottom': '6px'}),
+                    html.Div(id='item-filter-hidden-div', children=[
+                        dcc.Checklist(
+                            id='item-filter-hidden',
+                            options=[{'label': I18n.t('filter.hidden'), 'value': 'hidden'}],
+                            value=[], style={'marginBottom': '6px'}),
+                    ], style={'display': 'none', 'marginBottom': '6px'}),
+                    html.Div(id='item-filter-values-div', children=[
+                        html.Span(I18n.t('filter.values'), style={'marginRight': '6px'}),
+                        dcc.Dropdown(id='item-filter-values', options=[], multi=True),
+                    ], style={'display': 'none', 'marginBottom': '10px'}),
+                ], style={'display': 'none', 'marginBottom': '10px'}),
+            ]),
             html.Div([
                 html.Button(I18n.t('visual.add'), id='item-add', n_clicks=0,
                             style={'marginRight': '8px'}),
@@ -3084,38 +3080,38 @@ def edit_floater_layout():
 
 
 @callback(
-    Output('item-modal-title', 'children'),
-    [Input('item-edit-index', 'data')],
-    [State('item-kind', 'value')],
+    [Output('item-modal-title', 'children'),
+     Output('item-add', 'children')],
+    [Input('item-edit-index', 'data'), Input('item-kind', 'value')],
 )
 def update_item_modal_title(edit_index, kind):
-    """Rename the popup when it edits an existing item instead of adding one."""
-    if not isinstance(edit_index, dict) or not edit_index.get('index'):
-        return I18n.t('visual.open')
-    index = str(edit_index['index'])
-    if index.startswith('filter:') or kind in ('filter-multi', 'filter-single'):
-        return I18n.t('edit.filter')
-    return I18n.t('edit.visualisation')
+    """Label the floater and submit action for the chart/filter action."""
+    editing = isinstance(edit_index, dict) and bool(edit_index.get('index'))
+    is_filter = (str((edit_index or {}).get('index') or '').startswith('filter:')
+                 or kind in ('filter-multi', 'filter-single'))
+    if is_filter:
+        label = I18n.t('edit.filter' if editing else 'filter.add')
+    else:
+        label = I18n.t('edit.visualisation' if editing else 'visual.add_visualisation')
+    return label, label
 
 
 @callback(
     Output('item-kind', 'options'),
-    [Input('item-edit-index', 'data')],
+    [Input('item-edit-index', 'data'), Input('floater-item-kind', 'data')],
 )
-def update_item_kind_options(edit_index):
-    """Drop the group labels when editing an existing item.
-
-    The "Generic charts" / "Filters" headings only help when choosing a kind
-    from scratch; an edit already knows what it is editing, so a flat list is
-    clearer and avoids implying a fresh choice.
-    """
-    if isinstance(edit_index, dict) and edit_index.get('index'):
-        options = [{'label': name, 'value': name} for name in CHART_TYPES]
-        options += [
+def update_item_kind_options(edit_index, floater_kind):
+    """Keep chart and filter forms separate while preserving filter mode choice."""
+    index = str((edit_index or {}).get('index') or '')
+    is_filter = index.startswith('filter:') or floater_kind in (
+        'filter-multi', 'filter-single')
+    if is_filter:
+        return [
             {'label': I18n.t('visual.mode.multi'), 'value': 'filter-multi'},
             {'label': I18n.t('visual.mode.single'), 'value': 'filter-single'},
         ]
-        return options
+    if index or floater_kind in ('bar', 'visualisation'):
+        return [{'label': name, 'value': name} for name in CHART_TYPES]
     return visual_kind_options()
 
 
@@ -3691,27 +3687,29 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         raw_target = _pattern_index(trigger_prop('item-add-slot'), '.n_clicks')
         target = str(raw_target).rsplit('|', 1)[0] if raw_target else ''
         return (on, no_update, no_update, no_update,
-                no_update, _FLOATER_VISIBLE, 'create', target or page_key(tab), None, None)
+                no_update, _FLOATER_VISIBLE, 'create', target or page_key(tab),
+                None, 'bar')
     if clicked('item-edit') and clicked_n('item-edit'):
         raw_item = _pattern_index(trigger_prop('item-edit'), '.n_clicks')
         raw_item = str(raw_item or '')
         edit_target = page_key(tab)
-        if raw_item.startswith('filter:'):
+        is_filter = raw_item.startswith('filter:')
+        if is_filter:
             owner = raw_item[len('filter:'):].rsplit(':', 1)[0]
             edit_target = (None if owner == 'create_tab' else
                            owner if owner.startswith(PAGE_TAB_PREFIX)
                            else f'{PAGE_TAB_PREFIX}{owner}' if owner else edit_target)
         return (on, no_update, no_update, no_update,
                 no_update, _FLOATER_VISIBLE, 'create', edit_target,
-                {'index': raw_item}, None)
+                {'index': raw_item}, 'filter-multi' if is_filter else 'visualisation')
     if clicked('default-graph-edit') and clicked_n('default-graph-edit'):
         return (on, no_update, no_update, no_update,
                 no_update, _FLOATER_VISIBLE, 'create', no_update,
                 {'index': f"default:{_pattern_index(trigger_prop('default-graph-edit'), '.n_clicks')}"},
-                None)
+                'bar')
     if clicked('item-add.n_clicks') and int(add_n or 0) > 0:
         return (on, no_update, no_update, no_update,
-                no_update, _FLOATER_VISIBLE, 'create', no_update, None, None)
+                no_update, _FLOATER_VISIBLE, 'create', no_update, None, 'bar')
     raise PreventUpdate
 
 
@@ -3794,13 +3792,15 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         spec = target_filters[index]
         mode = spec.get('mode') if isinstance(spec, dict) else None
         values = spec.get('values') or []
-        return ('filter-single' if mode == 'single' else 'filter-multi',
+        kind = 'filter-single' if mode == 'single' else 'filter-multi'
+        selected_value = (values[0] if values else None) if mode == 'single' else values
+        return (kind,
                 spec.get('column') if isinstance(spec, dict) else None,
                 no_update, '', '', '', None, no_update,
                 spec.get('name') or '',
                 ['hidden'] if spec.get('hidden') else [],
                 spec.get('target_tab') or str(owner_key or target or '').removeprefix(PAGE_TAB_PREFIX),
-                values)
+                selected_value)
     if not (0 <= index < len(target_charts)):
         raise PreventUpdate
     spec = target_charts[index] if isinstance(target_charts[index], dict) else {}
@@ -3828,6 +3828,11 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Output('item-y', 'options'),
         Output('item-value-div', 'style'),
         Output('item-filter-fields-div', 'style'),
+        Output('item-visualisation-fields', 'style'),
+        Output('item-filter-fields', 'style'),
+        Output('item-filter-hidden-div', 'style'),
+        Output('item-filter-values-div', 'style'),
+        Output('item-filter-values', 'multi'),
         Output('item-filter-target-tab', 'options'),
         Output('item-filter-values', 'options'),
     ],
@@ -3837,18 +3842,28 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Input('output-t-mon', 'style'),
         Input('dashboard-pages', 'data'),
         Input('item-column', 'value'),
+        Input('item-filter-hidden', 'value'),
     ],
 )
-def update_item_modal_fields(kind, lrs_version, panel_style, pages, column):
+def update_item_modal_fields(kind, lrs_version, panel_style, pages, column,
+                             hidden_values):
     """Offer the columns a generic chart or filter needs.
 
     The game, target and mode pickers belonged to the removed named-visual
     catalogue. They stay in the layout with stable ids but are never populated.
     """
+    is_filter = kind in ('filter-multi', 'filter-single')
+    hidden_style = (_MODAL_VISIBLE if is_filter else _MODAL_HIDDEN)
+    values_style = (_MODAL_VISIBLE if is_filter and hidden_values
+                    and 'hidden' in hidden_values else _MODAL_HIDDEN)
+    values_multi = kind == 'filter-multi'
     if panel_style != {'display': 'block'} or not TMonWidgets.xapiData:
         return ([], [], [], None, [], None,
                 _MODAL_HIDDEN, _MODAL_HIDDEN, _MODAL_HIDDEN, _MODAL_HIDDEN,
-                _MODAL_HIDDEN, [], _MODAL_HIDDEN, _MODAL_HIDDEN, [], [])
+                _MODAL_HIDDEN, [], _MODAL_HIDDEN, _MODAL_HIDDEN,
+                _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
+                _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
+                hidden_style, values_style, values_multi, [], [])
     df = pd.json_normalize(TMonWidgets.xapiData)
     df = resolve_actor_name_column(df)
     columns = [{'label': column, 'value': column}
@@ -3880,6 +3895,9 @@ def update_item_modal_fields(kind, lrs_version, panel_style, pages, column):
     return ([], columns, [], None, [], None,
             _MODAL_HIDDEN, column_style, _MODAL_HIDDEN, _MODAL_HIDDEN,
             labels_style, y_options, labels_style, filter_style,
+            _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
+            _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
+            hidden_style, values_style, values_multi,
             tab_options, selected_values)
 
 

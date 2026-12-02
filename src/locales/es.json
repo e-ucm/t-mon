@@ -72,6 +72,7 @@
   "visual.mode.multi": "Selección múltiple",
   "visual.mode.single": "Selección única",
   "visual.add": "Añadir a la página",
+  "visual.add_visualisation": "Añadir visualización",
   "visual.open": "Añadir una visualización o un filtro",
   "visual.cancel": "Cancelar",
   "visual.added": "Añadido.",
