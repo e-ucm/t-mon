@@ -82,20 +82,36 @@ def _clean_overrides(value):
 def build_document(charts=None, filters=None, pages=None, layout=None,
                    header=None, hidden=None, active_tab=None,
                    default_graph_overrides=None):
-    """Build a plain dictionary describing a dashboard configuration."""
+    """Build a dashboard document with charts and filters owned by its tabs."""
+    layout = dict(layout or {})
+    tabs = [dict(page) for page in pages or [] if isinstance(page, dict)]
+    for tab in tabs:
+        tab.setdefault("layout", dict(layout))
+    extra_charts = list(charts or [])
+    extra_filters = list(filters or [])
+    if extra_charts or extra_filters:
+        active_id = str(active_tab or "").removeprefix("page:")
+        owner = next((tab for tab in tabs if str(tab.get("id")) == active_id), None)
+        if owner is None and tabs:
+            owner = tabs[0]
+        if owner is None:
+            owner = {"id": "imported-visualisations",
+                     "name": "Imported visualisations", "icon": "",
+                     "charts": [], "filters": [], "layout": dict(layout)}
+            tabs.append(owner)
+        owner["charts"] = list(owner.get("charts") or []) + extra_charts
+        owner["filters"] = list(owner.get("filters") or []) + extra_filters
     return {
         "version": FORMAT_VERSION,
         "active_tab": active_tab or "",
-        "tabs": {"custom": list(pages or [])},
-        "charts": list(charts or []),
-        "filters": list(filters or []),
-        "default_graph_overrides": _clean_overrides(default_graph_overrides or {}),
-        "header": {
+        "tabs": tabs,
+        "global_filters": {
             "actor.name": [str(value) for value in (header or {}).get('actor.name') or []],
             "object.id": [str(value) for value in (header or {}).get('object.id') or []],
         },
+        "default_graph_overrides": _clean_overrides(default_graph_overrides or {}),
         "hidden_activities": list(hidden or []),
-        "layout": dict(layout or {}),
+        "layout": layout,
     }
 
 
@@ -129,33 +145,40 @@ def _clean_filters(value):
     return filters
 
 
-def _clean_pages(value):
+def _clean_pages(value, layout=None):
+    """Normalize the current tab array and discard invalid entries."""
     if not isinstance(value, list):
-        raise ValueError("pages must be a list")
-    pages = []
+        raise ValueError("tabs must be a list")
+    cleaned_tabs = []
+    seen_ids = set()
     for page in value[:MAX_PAGES]:
         if not isinstance(page, dict):
             continue
         identifier = str(page.get("id") or "").strip()
         name = str(page.get("name") or "").strip()
-        if not identifier or not name:
+        if not identifier or not name or identifier in seen_ids:
             continue
         cleaned = {
             "id": identifier,
             "name": name[:80],
             "charts": _clean_charts(page.get("charts") or []),
             "filters": _clean_filters(page.get("filters") or []),
+            "layout": dict(page.get("layout") or layout or {}),
         }
-        # Older dashboard documents did not have icons. Keep those documents
-        # readable without changing their shape; newly saved pages have one.
         if "icon" in page:
             cleaned["icon"] = str(page.get("icon") or "")[:512]
-        pages.append(cleaned)
-    return pages
+        cleaned_tabs.append(cleaned)
+        seen_ids.add(identifier)
+    return cleaned_tabs
 
 
 def parse_document(text):
-    """Validate and normalize a dashboard configuration document."""
+    """Validate and normalize a dashboard configuration document.
+
+    Version-1 files that stored user tabs in ``tabs.custom`` and charts/filters
+    at the root are migrated into the tab-array format. New saves always use the
+    current array shape.
+    """
     try:
         raw = json.loads(text)
     except (TypeError, ValueError) as error:
@@ -165,21 +188,38 @@ def parse_document(text):
     version = raw.get("version")
     if version != FORMAT_VERSION:
         raise ValueError(f"Unsupported configuration version: {version!r}.")
-    tabs = raw.get("tabs") if isinstance(raw.get("tabs"), dict) else {}
-    header = raw.get("header") if isinstance(raw.get("header"), dict) else {}
+    raw_tabs = raw.get("tabs") or []
+    legacy_tabs = isinstance(raw_tabs, dict)
+    legacy_charts = raw.get("charts", [])
+    legacy_filters = raw.get("filters", [])
+    legacy_header = raw.get("header") if isinstance(raw.get("header"), dict) else {}
+    global_filters = raw.get("global_filters")
+    if not isinstance(global_filters, dict):
+        global_filters = legacy_header
     hidden = raw.get("hidden_activities") if isinstance(raw.get("hidden_activities"), list) else []
     layout = raw.get("layout") if isinstance(raw.get("layout"), dict) else {}
+    if legacy_tabs:
+        # Migrate older root-level visualisations to a regular user tab.
+        source_tabs = list(raw_tabs.get("custom") or [])
+        if legacy_charts or legacy_filters:
+            source_tabs.insert(0, {
+                "id": "imported-visualisations",
+                "name": "Imported visualisations", "icon": "",
+                "charts": legacy_charts, "filters": legacy_filters,
+                "layout": layout,
+            })
+    else:
+        source_tabs = list(raw_tabs) if isinstance(raw_tabs, list) else []
+    cleaned_tabs = _clean_pages(source_tabs, layout=layout)
     return {
         "version": FORMAT_VERSION,
         "active_tab": str(raw.get("active_tab") or ""),
-        "tabs": {"custom": _clean_pages(tabs.get("custom") or [])},
-        "charts": _clean_charts(raw.get("charts") or []),
-        "filters": _clean_filters(raw.get("filters") or []),
-        "default_graph_overrides": _clean_overrides(raw.get("default_graph_overrides") or {}),
-        "header": {
-            "actor.name": [str(value) for value in header.get("actor.name") or []],
-            "object.id": [str(value) for value in header.get("object.id") or []],
+        "tabs": cleaned_tabs,
+        "global_filters": {
+            "actor.name": [str(value) for value in global_filters.get("actor.name") or []],
+            "object.id": [str(value) for value in global_filters.get("object.id") or []],
         },
+        "default_graph_overrides": _clean_overrides(raw.get("default_graph_overrides") or {}),
         "hidden_activities": [str(value) for value in hidden],
         "layout": {key: value for key, value in layout.items() if key in LAYOUT_KEYS},
     }
@@ -264,33 +304,34 @@ def _user_dir(simlet_id=None, session_id=None):
 
 
 def dashboard_context(pathname):
-    """Extract validated simlet, session and dashboard IDs from a SIMVA URL.
+    """Extract a validated SIMVA dashboard identity from its URL.
 
-    Unnamed session dashboard URLs resolve to the conventional ``default`` ID.
-    Upload and non-SIMVA paths have no persistent dashboard context.
+    Session dashboards return ``(simlet, session, dashboard)``; a simlet-level
+    dashboard returns ``(simlet, None, dashboard)``. Upload and non-SIMVA paths
+    have no persistent dashboard context.
     """
     if not pathname or "/simlet/" not in str(pathname):
         return None
     path = str(pathname).split("?", 1)[0].split("#", 1)[0]
     match = re.search(
-        r"/simlet/([^/]+)/session/([^/]+)(?:/dashboard/([^/]*))?",
+        r"/simlet/([^/]+)(?:/session/([^/]+))?(?:/dashboard/([^/]*))?",
         path,
     )
     if not match:
         return None
     simlet_id = unquote(match.group(1))
-    session_id = unquote(match.group(2))
+    session_id = unquote(match.group(2)) if match.group(2) else None
     dashboard_id = unquote(match.group(3) or "default")
     # Some legacy links used /dashboard/tab=<tab>. They name no saved file.
     if dashboard_id.startswith("tab="):
         dashboard_id = "default"
     return (_safe_component(simlet_id, "simlet id"),
-            _safe_component(session_id, "session id"),
+            _safe_component(session_id, "session id") if session_id else None,
             _safe_component(dashboard_id, "dashboard id"))
 
 
-def dashboard_path(dashboard_id, simlet_id, session_id):
-    """Absolute active JSON path for a named user dashboard in a session."""
+def dashboard_path(dashboard_id, simlet_id, session_id=None):
+    """Absolute active JSON path for a named user dashboard."""
     dashboard = _safe_component(dashboard_id, "dashboard id")
     target = _user_dir(simlet_id, session_id) / f"{dashboard}.json"
     root = dashboard_root().resolve()
@@ -347,8 +388,8 @@ def _snapshot(target):
     return revision
 
 
-def save_dashboard(dashboard_id, document, simlet_id, session_id):
-    """Validate, snapshot and atomically persist a per-user session dashboard."""
+def save_dashboard(dashboard_id, document, simlet_id, session_id=None):
+    """Validate, snapshot and atomically persist a per-user dashboard."""
     target = dashboard_path(dashboard_id, simlet_id, session_id)
     parsed = parse_document(serialize(document))
     with _HISTORY_LOCK:
@@ -358,8 +399,8 @@ def save_dashboard(dashboard_id, document, simlet_id, session_id):
     return parsed
 
 
-def load_dashboard(dashboard_id, simlet_id, session_id):
-    """Load one dashboard by its full SIMVA identity; return None if absent."""
+def load_dashboard(dashboard_id, simlet_id, session_id=None):
+    """Load one dashboard by its SIMVA identity; return None if absent."""
     target = dashboard_path(dashboard_id, simlet_id, session_id)
     if not target.is_file():
         return None

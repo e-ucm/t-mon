@@ -17,7 +17,7 @@ remain open to everyone.
   `default-dashboard.json` is never modified by the application; an override lives
   in the user's configuration or in memory.
 - **Named dashboards are user-owned.** Any signed-in user can add, rename and
-  delete named pages, create charts and filters on the Create tab, and save or
+  delete named pages, create charts and filters on user-defined tabs, and save or
   load a named configuration. Those mutations go through `update_page_state` and
   the `config-*` callbacks exactly as before.
 - **Roles.** SimVA issues `administrator`, `researcher`, `teaching-assistant`,

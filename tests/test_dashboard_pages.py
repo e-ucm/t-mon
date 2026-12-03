@@ -104,8 +104,9 @@ def test_filter_metadata_round_trips_through_links_and_config():
         "name": "Player", "hidden": True, "target_tab": "progress",
     })
     assert decode_filters(encode_filters([spec])) == [spec]
-    document = build_document(filters=[spec])
-    assert parse_document(serialize(document))["filters"] == [spec]
+    page = {"id": "progress", "name": "Progress", "charts": [], "filters": [spec]}
+    parsed = parse_document(serialize(build_document(pages=[page])))
+    assert parsed["tabs"][0]["filters"] == [spec]
 
 
 def test_legacy_filter_url_shape_is_still_supported():
@@ -136,13 +137,12 @@ def test_invalid_filter_is_dropped():
 def test_config_round_trip_preserves_pages_charts_filters_and_layout(monkeypatch, tmp_path):
     monkeypatch.setenv("TMON_CONFIG_DIR", str(tmp_path))
     document = build_document(
-        charts=[generic_spec()],
-        filters=[normalise_filter({"column": "actor.name", "mode": "single",
-                                   "values": ["a"]})],
         pages=[{
             "id": "p1", "name": "My page",
             "charts": [generic_spec()],
-            "filters": [],
+            "filters": [normalise_filter({"column": "actor.name", "mode": "single",
+                                          "values": ["a"]})],
+            "layout": {"graph-layout": "grid", "graph-rows": 2},
         }],
         layout={"graph-layout": "grid", "graph-rows": 2},
         header={"actor.name": ["a"]},
@@ -159,6 +159,53 @@ def test_config_round_trip_preserves_pages_charts_filters_and_layout(monkeypatch
     assert load_named("example") == document
     assert delete_named("example") is True
     assert list_saved() == []
+
+
+def test_new_config_schema_stores_visualisations_in_tabs_array():
+    page = {"id": "page-1", "name": "Page one", "icon": "icon.svg",
+            "charts": [generic_spec()], "filters": [],
+            "layout": {"graph-layout": "grid", "graph-rows": 2,
+                      "graph-columns": 3}}
+    document = build_document(
+        pages=[page],
+        header={"actor.name": ["Alice"], "object.id": ["game-1"]})
+    parsed = parse_document(serialize(document))
+
+    assert isinstance(parsed["tabs"], list)
+    assert [tab["id"] for tab in parsed["tabs"]] == ["page-1"]
+    assert parsed["tabs"][0]["charts"] == [generic_spec()]
+    assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
+    assert parsed["global_filters"] == {
+        "actor.name": ["Alice"], "object.id": ["game-1"]}
+    assert "header" not in document
+
+
+def test_dashboard_context_includes_sessionless_simlet_dashboards():
+    from TMonWidgets.PageConfig import dashboard_context
+
+    assert dashboard_context('/simlet/17') == ('17', None, 'default')
+    assert dashboard_context('/simlet/17/dashboard/custom') == (
+        '17', None, 'custom')
+    assert dashboard_context('/simlet/17/session/23/dashboard/custom') == (
+        '17', '23', 'custom')
+
+
+def test_legacy_config_is_migrated_to_tab_array():
+    legacy = {
+        "version": FORMAT_VERSION, "active_tab": "page:p1",
+        "tabs": {"custom": [{"id": "p1", "name": "Page one",
+                              "charts": [], "filters": []}]},
+        "charts": [generic_spec()], "filters": [],
+        "header": {"actor.name": ["Alice"], "object.id": []},
+        "hidden_activities": [], "layout": {"graph-layout": "grid"},
+    }
+    parsed = parse_document(serialize(legacy))
+
+    assert isinstance(parsed["tabs"], list)
+    assert parsed["tabs"][0]["id"] == "imported-visualisations"
+    assert parsed["tabs"][0]["charts"] == [generic_spec()]
+    assert parsed["tabs"][1]["layout"]["graph-layout"] == "grid"
+    assert parsed["global_filters"]["actor.name"] == ["Alice"]
 
 
 def test_config_upload_accepts_a_data_uri():
@@ -195,7 +242,6 @@ def test_config_endpoints(monkeypatch, tmp_path):
 
 
 def test_new_page_keys_and_lookups():
-    assert TMonWidget.page_key("create_tab") is None
     assert TMonWidget.page_key("page:abc") == "page:abc"
     pages = [{"id": "abc", "name": "Page", "charts": [1], "filters": [2]}]
     assert TMonWidget.page_by_key(pages, "page:abc") == pages[0]
@@ -277,12 +323,13 @@ def test_current_config_contains_everything_that_defines_a_page():
     )
     parsed = parse_document(serialize(document))
     assert parsed["active_tab"] == "page:abc"
-    assert parsed["tabs"]["custom"][0]["name"] == "My page"
-    assert parsed["charts"][0]["type"] == "bar"
-    assert parsed["charts"][0]["x"] == "actor.name"
-    assert parsed["filters"][0]["column"] == "actor.name"
+    custom_page = next(page for page in parsed["tabs"] if page["id"] == "abc")
+    assert custom_page["name"] == "My page"
+    assert custom_page["charts"][0]["type"] == "bar"
+    assert custom_page["charts"][0]["x"] == "actor.name"
+    assert custom_page["filters"][0]["column"] == "actor.name"
     assert parsed["layout"]["graph-layout"] == "one"
-    assert parsed["header"]["actor.name"] == ["a"]
+    assert parsed["global_filters"]["actor.name"] == ["a"]
     assert parsed["hidden_activities"] == ["hidden"]
 
 
@@ -296,12 +343,12 @@ def test_page_state_loads_charts_and_filters_from_a_link(monkeypatch):
     spec = generic_spec()
     filter_spec = normalise_filter({'column': 'actor.name', 'mode': 'single',
                                     'values': ['a']})
-    pathname = 'tab=create_tab&chart=' + encode_spec(spec) + '&filter=' + encode_filters(
+    pathname = 'tab=page%3Ap1&chart=' + encode_spec(spec) + '&filter=' + encode_filters(
         [filter_spec])
-    pages, charts, filters, _ = TMonWidget.update_page_state(
+    pages, charts, filters, _, _ = TMonWidget.update_page_state(
         None, None, None, None, None, None,
         {'display': 'block'}, None, None, None, None,
-        'create_tab', None, None, None,
+        'page:p1', None, None, None,
         None, None, None, None, None, None,
         [], [], [], pathname)
     assert pages == []
@@ -328,7 +375,7 @@ def test_page_state_replaces_and_appends_imported_pages(monkeypatch):
         None, None, None, None, None, None,
         {'display': 'block'}, {'action': 'replace', 'config': document},
         None, None, None,
-        'create_tab', None, None, None, None, None, None, None, None, None,
+        'page:p1', None, None, None, None, None, None, None, None, None,
         existing, [], [], None)
     assert [page['id'] for page in result[0]] == ['one']
 
@@ -336,7 +383,7 @@ def test_page_state_replaces_and_appends_imported_pages(monkeypatch):
         None, None, None, None, None, None,
         {'display': 'block'}, {'action': 'append', 'config': document},
         None, None, None,
-        'create_tab', None, None, None, None, None, None, None, None, None,
+        'page:p1', None, None, None, None, None, None, None, None, None,
         existing, [], [], None)
     assert len(result[0]) == 2
     assert result[0][0]['id'] != result[0][1]['id']

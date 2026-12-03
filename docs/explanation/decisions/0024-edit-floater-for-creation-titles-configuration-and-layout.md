@@ -12,7 +12,7 @@ page and the header:
   modal (`item-modal`, ADR 0012, ADR 0019, ADR 0021), opened by the `+` slots
   and per-item **Edit** buttons;
 - the legacy `Create a visualisation` row (`chart-creator-controls`) is always
-  visible in the Create tab;
+  visible in the dashboard;
 - the graph layout controls (`graph-layout`, `graph-rows`, `graph-columns`,
   `graph-page`, `graph-split-x`, `graph-split-y`) and the configuration controls
   (save/load/import/export/delete/refresh, ADR 0015) are permanently rendered
@@ -207,7 +207,7 @@ so it is shared by the upload and SIMVA apps.
 ## Consequences
 
 - The dashboard header and the dashboard content lose the page-control, config
-  and layout rows; the Create tab loses its legacy chart-creator row. All of
+  and layout rows, as well as the legacy chart-creator row. All of
   those controls are reachable only from the floater, in edit mode or through
   their section buttons.
 - `item-modal` is replaced by `edit-floater`; `item-modal-target` is replaced by

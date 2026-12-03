@@ -80,10 +80,12 @@ def test_labels_travel_in_a_link_without_breaking_it():
     assert decode_specs('bar|actor.name|-|count') == [_spec()]
 
 
-def test_config_documents_keep_labels():
+def test_config_documents_keep_labels_on_the_active_tab():
     spec = _spec(title='Labelled')
-    document = build_document(charts=[spec])
-    assert parse_document(serialize(document))['charts'] == [spec]
+    page = {"id": "page-1", "name": "Page", "charts": [], "filters": []}
+    document = build_document(charts=[spec], pages=[page], active_tab="page:page-1")
+    parsed = parse_document(serialize(document))
+    assert parsed['tabs'][0]['charts'] == [spec]
 
 
 # --- layout exposes edit-mode controls ------------------------------------
@@ -125,8 +127,8 @@ def test_new_tab_is_shown_in_edit_mode_and_custom_tabs_get_remove():
 
 def test_rendered_items_have_edit_controls_only_in_edit_mode():
     df = pd.DataFrame({'actor.name': ['a', 'b']})
-    view = TMonWidget.render_page_items(df, [_spec()], [], 'create_tab', False)
-    edit = TMonWidget.render_page_items(df, [_spec()], [], 'create_tab', True)
+    view = TMonWidget.render_page_items(df, [_spec()], [], 'page:p1', False)
+    edit = TMonWidget.render_page_items(df, [_spec()], [], 'page:p1', True)
 
     def styles(items):
         return [(getattr(node, 'id', None), getattr(node, 'style', None))
@@ -215,6 +217,15 @@ def test_section_buttons_open_their_own_panel(monkeypatch):
         assert result[5]['display'] == 'flex'
         assert result[5]['position'] == 'fixed'
         assert result[6] == expected
+
+
+def test_submit_new_page_closes_the_floater(monkeypatch):
+    _ctx(monkeypatch, 'page-add.n_clicks')
+    result = TMonWidget.toggle_edit_floater(
+        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', True,
+        page_add_n=1)
+    assert result[5]['display'] == 'none'
+    assert result[6] is None
 
 
 def test_new_tab_opens_the_combined_page_panel(monkeypatch):
@@ -621,10 +632,42 @@ def test_filter_prefill_restores_metadata_and_default_target():
 def test_popup_is_prefilled_with_the_graph_and_its_labels():
     spec = _spec(title='Title', x_label='X', y_label='Y')
     result = TMonWidget.prefill_item_modal(
-        {'index': 'chart:0'}, None, 'create_tab', [spec], [], [])
+        {'index': 'chart:0'}, None, 'page:p1', [spec], [], [])
     assert result[0] == 'bar'
     assert result[1] == 'actor.name'
     assert result[3:6] == ('Title', 'X', 'Y')
+
+
+def test_new_page_layout_uses_selected_orientation_and_counts():
+    vertical = TMonWidget.page_layout_from_controls(
+        'vertical', 2, 3, 4, 5, 2, [2, 2])
+    horizontal = TMonWidget.page_layout_from_controls(
+        'horizontal', 2, 3, 4, 5, 2, [2, 2])
+
+    assert (vertical['graph-rows'], vertical['graph-columns']) == (4, 1)
+    assert (horizontal['graph-rows'], horizontal['graph-columns']) == (1, 5)
+
+
+def test_new_tab_is_saved_in_simlet_dashboard_document(monkeypatch, tmp_path):
+    from TMonWidgets.PageConfig import load_dashboard
+
+    monkeypatch.setenv('TMON_DASHBOARD_ROOT', str(tmp_path))
+    _ctx(monkeypatch, 'page-add.n_clicks')
+
+    result = TMonWidget.update_page_state(
+        1, None, None, None, None, None, {'display': 'block'}, None,
+        None, None, 0, 'home_tab', None, 'New tab', None,
+        None, None, None, None, None, None,
+        [], [], [], None, None,
+        dashboard_pathname='/simlet/17/dashboard/default',
+        graph_layout='vertical', graph_rows=3, graph_columns=2,
+        vertical_count=4, horizontal_count=5)
+
+    saved = load_dashboard('default', '17')
+    assert saved['tabs'][0]['name'] == 'New tab'
+    assert saved['tabs'][0]['layout']['graph-layout'] == 'vertical'
+    assert saved['tabs'][0]['layout']['graph-columns'] == 1
+    assert result[3] == I18n.t('dashboard.saved')
 
 
 def test_new_tab_opens_form_but_only_submit_creates_page(monkeypatch):
@@ -632,21 +675,25 @@ def test_new_tab_opens_form_but_only_submit_creates_page(monkeypatch):
     result = TMonWidget.update_page_state(
         None, None, None, None, None, None,
         {'display': 'block'}, None, None, None, 1,
-        'create_tab', None, 'From the tab',
+        'page:p1', None, 'From the tab',
         None, None, None, None, None, None,
         [], [], [], None, None)
     assert result[0] == []
 
     _ctx(monkeypatch, 'page-add.n_clicks')
-    pages, _, _, _ = TMonWidget.update_page_state(
+    pages, _, _, _, selected_tab = TMonWidget.update_page_state(
         1, None, None, None, None, None,
         {'display': 'block'}, None, None, None, 0,
-        'create_tab', None, 'From the tab',
+        'page:p1', None, 'From the tab',
         None, None, None, None, None, None,
         [], [], [], None, None)
     assert len(pages) == 1
     assert pages[0]['name'] == 'From the tab'
     assert pages[0]['charts'] == []
+    assert selected_tab == f"page:{pages[0]['id']}"
+    assert pages[0]['layout']['graph-layout'] == 'one'
+    assert pages[0]['layout']['graph-rows'] == 1
+    assert pages[0]['layout']['graph-columns'] == 1
 
 
 def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):
@@ -658,7 +705,7 @@ def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):
     result = TMonWidget.update_page_state(
         None, None, None, None, None, None,
         {'display': 'block'}, None, None, 1, None,
-        'create_tab', None, None,
+        'page:p1', None, None,
         None, None, None, None, None, None, None,
         pages, [], [], None,
         pending_remove='p1')
@@ -668,10 +715,10 @@ def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
     _ctx(monkeypatch, 'item-add.n_clicks')
     original = _spec()
-    _, charts, _, _ = TMonWidget.update_page_state(
+    _, charts, _, _, _ = TMonWidget.update_page_state(
         None, None, None, 1, None, None,
         {'display': 'block'}, None, None, None, None,
-        'create_tab', None, None, None,
+        'page:p1', None, None, None,
         'bar', None, 'actor.name', None, None, None,
         [], [original], [], None,
         item_edit_index={'index': 'chart:0'},

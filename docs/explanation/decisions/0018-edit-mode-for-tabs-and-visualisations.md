@@ -43,7 +43,7 @@ must be editable.
 5. Labels typed by the user are data and are stored with the graph; they are not
    i18n lookups and never write to the deployed definition file
    ([ADR 0017](0017-user-defined-default-dashboard-definition.md)).
-6. The reserved `xapi_data` tab and the built-in/Create tab cannot be removed;
+6. The reserved `xapi_data` tab cannot be removed;
    the `xapi_data` label stays `xapi data` as required by ADR 0017.
 7. Reuse the existing state and helpers — `dashboard-pages`, `created-charts`,
    `page-filters`, `dashboard_tab_children()`, `render_page_items()` and the
@@ -91,7 +91,7 @@ Edit mode adds remove affordances tied to the active tab's store key
 (`page_key()` / `items_for_key()`):
 
 - each removable (user-defined) tab carries a remove control on the tab itself;
-  the built-in/Create tab and the reserved `xapi_data` tab carry none;
+  the reserved `xapi_data` tab carries none;
 - each chart and filter on the active page shows its remove button (reusing the
   existing `item-remove` / `chart-remove` ids) instead of hiding it in the header.
 
@@ -139,8 +139,8 @@ are preserved.
 
 ### Protected tabs and compatibility
 
-- The reserved `xapi_data` tab and the built-in/Create tab cannot be removed.
-  The `xapi_data` label stays `xapi data`; edit mode may add Markdown but may not
+- The reserved `xapi_data` tab cannot be removed. Its label stays `xapi data`;
+  edit mode may add Markdown but may not
   rename or remove that tab (ADR 0017).
 - ADR 0015 file format and version are unchanged apart from the three optional
   chart label fields. Old configurations and links remain valid and render with

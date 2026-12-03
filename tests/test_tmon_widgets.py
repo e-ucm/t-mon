@@ -456,11 +456,14 @@ def test_upload_dashboard_tab_shows_its_content(monkeypatch):
     }
     monkeypatch.setattr(TMonWidgets, 'xapiData', [statement])
     result = TMonWidget.update_output(
-        'create_tab',
-        panel_style={'display': 'block'}, app_path='/dashboard/upload')
+        'page:upload-page',
+        panel_style={'display': 'block'},
+        dashboard_pages=[{'id': 'upload-page', 'name': 'Upload dashboard',
+                          'charts': [], 'filters': []}],
+        app_path='/dashboard/upload')
     assert result[0] is no_update  # local upload must not rewrite the URL
     texts = [child for child in _walk(result[1]) if isinstance(child, str)]
-    assert any('Your visualisations' in text for text in texts)
+    assert any('Upload dashboard' in text for text in texts)
     assert not any('no tab selected' in text for text in texts)
 
 

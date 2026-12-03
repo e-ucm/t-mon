@@ -201,7 +201,7 @@ def test_a_non_admin_cannot_write_an_override(monkeypatch):
 
 def test_editing_a_default_graph_does_not_add_a_page_chart(monkeypatch):
     _ctx(monkeypatch, 'item-add.n_clicks')
-    _, charts, _, _ = TMonWidget.update_page_state(
+    _, charts, _, _, _ = TMonWidget.update_page_state(
         None, None, None, 1, None, None,
         {'display': 'block'}, None, None, None, None,
         'progress_tab', None, None, None,

@@ -119,8 +119,8 @@ def dashboard_tabs():
     """The tab bar of the deployed dashboard, or the compatibility tabs.
 
     Returns an empty list: T-Mon no longer ships default dashboard tabs
-    (Progress, Videos, etc.). Users create their own tabs and pages.
-    Only home_tab and create_tab are available as built-in system tabs.
+    (Progress, Videos, etc.). Users create their own tabs and pages. Home and
+    the raw xAPI data viewer are the only built-in system tabs.
     """
     return []
 
@@ -808,7 +808,7 @@ def update_dashboard_title(style, simlet_name, session_name):
 
 @callback(
     [
-        Output('t-mon-tabs', 'value'),
+        Output('t-mon-tabs', 'value', allow_duplicate=True),
         Output('config-command', 'data', allow_duplicate=True),
     ],
     Input('output-t-mon', 'style'),
@@ -1075,6 +1075,46 @@ def new_page_id():
     return uuid.uuid4().hex[:10]
 
 
+def page_layout_from_controls(layout, rows, columns, vertical_count,
+                              horizontal_count, split_columns, split_counts):
+    """Build a page's arrangement without carrying dimensions from other modes."""
+    if layout not in {value for value, _ in GRAPH_LAYOUT_OPTIONS}:
+        layout = 'one'
+
+    def count(value, default):
+        try:
+            return min(MAX_GRAPHS_PER_PAGE, max(1, int(value or default)))
+        except (TypeError, ValueError):
+            return default
+
+    rows = count(rows, 3)
+    columns = count(columns, 2)
+    vertical_count = count(vertical_count, 3)
+    horizontal_count = count(horizontal_count, 2)
+    split_columns = count(split_columns, 2)
+    safe_split_counts = [count(value, 2) for value in (split_counts or [])]
+    safe_split_counts = safe_split_counts[:split_columns]
+    safe_split_counts.extend([2] * (split_columns - len(safe_split_counts)))
+
+    if layout == 'one':
+        rows, columns = 1, 1
+    elif layout == 'vertical':
+        rows, columns = vertical_count, 1
+    elif layout == 'horizontal':
+        rows, columns = 1, horizontal_count
+
+    return {
+        'graph-layout': layout,
+        'graph-rows': rows,
+        'graph-columns': columns,
+        'graph-page': 1,
+        'graph-vertical-count': vertical_count,
+        'graph-horizontal-count': horizontal_count,
+        'graph-split-columns': split_columns,
+        'graph-split-counts': safe_split_counts,
+    }
+
+
 def page_key(tab):
     """The item-store key for a tab value."""
     if isinstance(tab, str) and tab.startswith(PAGE_TAB_PREFIX):
@@ -1128,15 +1168,13 @@ def filters_for_tab(tab, pages, filters):
             target = str(target).removeprefix(PAGE_TAB_PREFIX)
             if target == target_id and target in available:
                 owned.append((owner, index, spec))
-    # Filters in the shared store are either legacy Create-tab filters or
-    # filters restored from a shared URL, which carry an explicit target ID.
+    # Filters restored from a shared URL may carry an explicit target ID.
     for index, spec in enumerate(filters if isinstance(filters, list) else []):
         if not isinstance(spec, dict):
             continue
-        target = spec.get('target_tab') or 'create_tab'
-        target = str(target).removeprefix(PAGE_TAB_PREFIX)
-        if target == target_id:
-            owned.append(('create_tab', index, spec))
+        target = spec.get('target_tab')
+        if target and str(target).removeprefix(PAGE_TAB_PREFIX) == target_id:
+            owned.append(('shared', index, spec))
     return owned
 
 
@@ -1587,6 +1625,7 @@ def _pattern_index(prop_id, suffix):
         Output('created-charts', 'data'),
         Output('page-filters', 'data'),
         Output('item-status', 'children'),
+        Output('t-mon-tabs', 'value', allow_duplicate=True),
     ],
     [
         Input('page-add', 'n_clicks'),
@@ -1595,7 +1634,7 @@ def _pattern_index(prop_id, suffix):
         Input('item-add', 'n_clicks'),
         Input({'type': 'item-remove', 'index': dash.dependencies.ALL}, 'n_clicks'),
         Input({'type': 'page-filter', 'index': dash.dependencies.ALL}, 'value'),
-        # A new selection takes the Create tab's state from the link.
+        # A new selection restores any visualisations carried by the link.
         Input('output-t-mon', 'style'),
         Input('config-command', 'data'),
         # Edit mode: a confirmed tab removal and the always-visible new tab.
@@ -1644,7 +1683,8 @@ def _pattern_index(prop_id, suffix):
         State('url', 'pathname'),
         State('url-t-mon', 'pathname'),
         State('url-t-mon', 'search'),
-    ]
+    ],
+    prevent_initial_call='initial_duplicate',
 )
 def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                       item_remove_n, filter_values, panel_style, config_command,
@@ -1666,11 +1706,10 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                         app_path=None, dashboard_pathname=None,
                         dashboard_search=None):
     """
-    The single writer of the page, chart and filter stores.
+    The single writer of the user-tab, chart and filter stores.
 
-    A user-defined page owns its charts and filters; the built-in Create tab owns
-    the two legacy stores. All mutations go through this callback so a store and
-    the buttons that draw it cannot disagree.
+    Each user-defined tab owns its charts and filters. All mutations go through
+    this callback so stored data and the rendered controls stay consistent.
     """
     triggered = dash.callback_context.triggered
     triggered_prop_id = triggered[0]['prop_id'] if triggered else ''
@@ -1681,18 +1720,24 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     # used only while saving a created/edited item, since it may refer to the
     # filter's owner even when displayed on a different tab.
     key = page_key(tab)
-    if 'item-add' in triggered_prop_id and int(item_add_n or 0) > 0:
+    if ('item-add' in triggered_prop_id and int(item_add_n or 0) > 0
+            and target is not None):
         key = page_key(target) or key
     target_charts, target_filters = items_for_key(key, pages, charts, filters)
     status = ''
     has_data = False
     dashboard_changed = False
+    selected_tab = no_update
 
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
         config = config_command['config']
-        imported_pages = list((config.get('tabs') or {}).get('custom') or [])
-        imported_charts = list(config.get('charts') or [])
-        imported_filters = list(config.get('filters') or [])
+        config_tabs = config.get('tabs') or []
+        if isinstance(config_tabs, dict):
+            imported_pages = list(config_tabs.get('custom') or [])
+        else:
+            imported_pages = [page for page in config_tabs if isinstance(page, dict)]
+        imported_charts = []
+        imported_filters = []
         if config_command.get('action') == 'append':
             known_ids = {str(page.get('id')) for page in pages}
             for page in imported_pages:
@@ -1721,6 +1766,10 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             pages = imported_pages
             charts = imported_charts
             filters = imported_filters
+            if not isinstance(config_tabs, dict):
+                imported_layout = config.get('layout') or {}
+                for page in imported_pages:
+                    page.setdefault('layout', imported_layout)
         # Loading a saved dashboard does not edit it. Explicit configuration
         # imports set ``persist`` and are saved after the stores are updated.
         dashboard_changed = bool(config_command.get('persist'))
@@ -1755,7 +1804,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             'name': str(page_name or f"{I18n.t('page.unnamed')} {len(pages) + 1}"),
             'icon': page_icon or DEFAULT_TAB_ICON_PATH,
             'charts': [], 'filters': [],
+            'layout': page_layout_from_controls(
+                graph_layout, graph_rows, graph_columns, vertical_count,
+                horizontal_count, split_columns, split_counts or split_counts_data),
         })
+        selected_tab = f'{PAGE_TAB_PREFIX}{identifier}'
         status = I18n.t('visual.added')
         dashboard_changed = True
     elif 'page-rename' in triggered_prop_id and int(page_rename_n or 0) > 0:
@@ -1764,11 +1817,14 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             if page_name:
                 page['name'] = str(page_name)[:80]
             page['icon'] = page_icon or page.get('icon') or DEFAULT_TAB_ICON_PATH
+            page['layout'] = page_layout_from_controls(
+                graph_layout, graph_rows, graph_columns, vertical_count,
+                horizontal_count, split_columns, split_counts or split_counts_data)
             status = I18n.t('visual.added')
             dashboard_changed = True
     elif 'page-delete' in triggered_prop_id and page_delete_n and max(page_delete_n) > 0:
         # A single button deletes the page that is open, not a page named by the
-        # button's index. The Create tab cannot be deleted.
+        # button's index. Built-in tabs cannot be deleted.
         active_key = page_key(tab)
         page = page_by_key(pages, active_key)
         if page is not None:
@@ -1786,7 +1842,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         elif len(parts) >= 3 and parts[-2] == 'filter':
             index = int(parts[-1])
             owner_key = ':'.join(parts[:-2])
-            if owner_key and owner_key != 'create_tab' and not owner_key.startswith(PAGE_TAB_PREFIX):
+            if owner_key and owner_key != 'shared' and not owner_key.startswith(PAGE_TAB_PREFIX):
                 owner_key = f'{PAGE_TAB_PREFIX}{owner_key}'
             owner_page = page_by_key(pages, owner_key)
             owner_filters = owner_page.get('filters', []) if owner_page else filters
@@ -1806,7 +1862,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         parts = str(raw_index or '').split(':')
         owner_key = ':'.join(parts[:-1])
         if len(parts) >= 2 and owner_key:
-            if owner_key != 'create_tab' and not owner_key.startswith(PAGE_TAB_PREFIX):
+            if owner_key != 'shared' and not owner_key.startswith(PAGE_TAB_PREFIX):
                 owner_key = f'{PAGE_TAB_PREFIX}{owner_key}'
             index = int(parts[-1])
             owner_page = page_by_key(pages, owner_key)
@@ -1844,7 +1900,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 owner_and_index = edited_filter[len('filter:'):]
                 owner_id, separator, raw_filter_index = owner_and_index.rpartition(':')
                 if separator:
-                    filter_owner = None if owner_id == 'create_tab' else owner_id
+                    filter_owner = None if owner_id == 'shared' else owner_id
                 else:
                     raw_filter_index = owner_and_index
                 try:
@@ -1953,6 +2009,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     else:
         charts = target_charts[:MAX_CREATED_CHARTS]
         filters = target_filters[:MAX_PAGE_FILTERS]
+    if 'page-filter' in triggered_prop_id:
+        dashboard_changed = True
     for page in pages:
         if isinstance(page, dict):
             page['filters'] = (page.get('filters') or [])[:MAX_PAGE_FILTERS]
@@ -1965,18 +2023,21 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         except (TypeError, ValueError) as error:
             identity = None
             status = f"{I18n.t('dashboard.save_error')}: {error}"
-        if identity is not None:
+        if identity is None:
+            status = I18n.t('dashboard.save_error')
+        else:
             simlet_id, session_id, dashboard_id = identity
-            layout_values = {
-                'graph-layout': graph_layout or 'one',
-                'graph-rows': graph_rows or 3,
-                'graph-columns': graph_columns or 2,
-                'graph-page': 1,
-                'graph-vertical-count': vertical_count or 3,
-                'graph-horizontal-count': horizontal_count or 2,
-                'graph-split-columns': split_columns or 2,
-                'graph-split-counts': (split_counts or split_counts_data or [2, 2]),
-            }
+            layout_values = page_layout_from_controls(
+                graph_layout, graph_rows, graph_columns, vertical_count,
+                horizontal_count, split_columns, split_counts or split_counts_data)
+            if 'page-add' in triggered_prop_id or 'page-rename' in triggered_prop_id:
+                current_page = next((candidate for candidate in pages
+                                     if str(candidate.get('id')) ==
+                                     str((selected_tab if selected_tab is not no_update
+                                          else tab) or '').removeprefix(PAGE_TAB_PREFIX)),
+                                    None)
+                if current_page is not None:
+                    current_page['layout'] = layout_values
             query = dashboard_search or pathname or ''
             try:
                 actors = json.loads(get_value_from_url(query, 'actor=') or '[]')
@@ -1987,10 +2048,12 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             except (TypeError, ValueError):
                 objects = []
             document = build_document(
-                charts=charts, filters=filters, pages=pages,
+                charts=charts, filters=filters,
+                pages=pages,
                 layout=layout_values,
                 header={'actor.name': actors, 'object.id': objects},
-                hidden=current_hidden_activities or [], active_tab=tab,
+                hidden=current_hidden_activities or [],
+                active_tab=(selected_tab if selected_tab is not no_update else tab),
                 default_graph_overrides=default_overrides or {},
             )
             try:
@@ -2002,7 +2065,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 status = f"{I18n.t('dashboard.save_error')}: {error}"
     print(f"Pages: {len(pages)} - charts: {len(charts)} - filters: {len(filters)} "
           f"- triggered={triggered_prop_id}")
-    return (pages, charts, filters, status)
+    return (pages, charts, filters, status, selected_tab)
 
 
 def filterObjectIdDependingTab(df, value, tab):
@@ -2134,10 +2197,8 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             # narrow the view from here on; there is no header selector dictating
             # a second narrowing on the same columns.
             filtered_df = df
-            # A user-defined page keeps its own charts and filters in its store
-            # entry; the built-in Create tab uses the two legacy stores. Both are
-            # resolved here so the page-level filters narrow every chart on the
-            # page while the header dropdowns still offer the whole session.
+            # Every user tab owns its charts and filters. URL-provided visual
+            # specs remain a fallback for links until a matching tab is selected.
             active_charts, active_filters = items_for_key(
                 page_key(tab), dashboard_pages, created_charts, page_filters)
             if tab.startswith(PAGE_TAB_PREFIX):
@@ -2188,14 +2249,14 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             # Legacy link to the data tab when running on the fallback tabs.
             tab_content = render_xapi_data_tab(
                 {'markdown': ''}, filtered_df)
-        elif tab == 'create_tab':
-            # The Create tab is an empty canvas: show the visualisations heading
-            # so the user knows where their charts appear, even with no data yet.
-            tab_content = html.Div(
-                [html.H3('Your visualisations')]
-                + render_page_items(
-                    chart_df, active_charts, active_filters, tab, edit_mode,
-                    show_filters=False))
+        elif tab.startswith(PAGE_TAB_PREFIX):
+            page = page_by_key(dashboard_pages, tab)
+            name = str((page or {}).get('name') or I18n.t('page.unnamed'))
+            tab_filters = [spec for _, _, spec in filters_for_tab(
+                tab, dashboard_pages, page_filters)]
+            tab_content = html.Div([html.H3(name)] + render_page_items(
+                chart_df, active_charts, tab_filters, tab, edit_mode,
+                show_filters=False))
         elif tab == DefaultDashboard.XAPI_TAB_ID:
             # xAPI data table is always available in edit mode so administrators
             # can inspect raw statements. Load the definition directly since
@@ -2217,14 +2278,6 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
                     overrides=default_overrides, show_filters=False)
             else:
                 tab_content = html.Div()
-        elif tab.startswith(PAGE_TAB_PREFIX):
-            page = page_by_key(dashboard_pages, tab)
-            name = str((page or {}).get('name') or I18n.t('page.unnamed'))
-            tab_filters = [spec for _, _, spec in filters_for_tab(
-                tab, dashboard_pages, page_filters)]
-            tab_content=html.Div([html.H3(name)] + render_page_items(
-                chart_df, active_charts, tab_filters, tab, edit_mode,
-                show_filters=False))
         else:
             tab_content = html.Div()
         new_query_params = { 'tab': tab }
@@ -2259,6 +2312,19 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             graph_page = arrangement['graph-page']
             split_columns = arrangement.get('graph-split-columns', 2)
             split_counts = arrangement.get('graph-split-counts', [2, 2])
+        elif tab.startswith(PAGE_TAB_PREFIX):
+            # Each custom tab owns its graph layout; do not let a previous tab's
+            # grid dimensions dictate this page's empty slots or chart arrangement.
+            page = page_by_key(dashboard_pages, tab) or {}
+            arrangement = page.get('layout') or {}
+            graph_layout = arrangement.get('graph-layout', graph_layout)
+            graph_rows = arrangement.get('graph-rows', graph_rows)
+            graph_columns = arrangement.get('graph-columns', graph_columns)
+            graph_page = arrangement.get('graph-page', 1)
+            vertical_count = arrangement.get('graph-vertical-count', vertical_count)
+            horizontal_count = arrangement.get('graph-horizontal-count', horizontal_count)
+            split_columns = arrangement.get('graph-split-columns', split_columns)
+            split_counts = arrangement.get('graph-split-counts', split_counts)
         if graph_layout == 'vertical':
             graph_rows = vertical_count
         elif graph_layout == 'horizontal':
@@ -3582,12 +3648,14 @@ def update_definition_filter_values(values, current):
               'n_clicks'),
         Input(NEW_TAB_ADD_ID, 'n_clicks'),
         Input('t-mon-tabs', 'value'),
+        Input('page-add', 'n_clicks'),
     ],
     [State('edit-mode', 'data')],
 )
 def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                         slot_clicks, filter_clicks, cancel_n, add_n, edit_clicks,
-                        default_edit_clicks, new_tab_n, tab, enabled):
+                        default_edit_clicks, new_tab_n, tab, enabled,
+                        page_add_n=None):
     """Edit mode and the floater are controlled separately here.
 
     The Edit button only toggles edit mode. The section buttons open their
@@ -3661,7 +3729,8 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                 page_btn_style(on, tab), btn_style(on),
                 tab_style(on), _FLOATER_HIDDEN, None, None, None, None)
     if (clicked('edit-floater-close.n_clicks') and int(close_n or 0) > 0
-            or clicked('item-cancel.n_clicks') and int(cancel_n or 0) > 0):
+            or clicked('item-cancel.n_clicks') and int(cancel_n or 0) > 0
+            or clicked('page-add.n_clicks') and int(page_add_n or 0) > 0):
         return close_panel()
     if clicked(NEW_TAB_ADD_ID + '.n_clicks') and int(new_tab_n or 0) > 0:
         # Creating a page opens the combined title + layout panel.
@@ -3696,7 +3765,7 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         is_filter = raw_item.startswith('filter:')
         if is_filter:
             owner = raw_item[len('filter:'):].rsplit(':', 1)[0]
-            edit_target = (None if owner == 'create_tab' else
+            edit_target = (None if owner == 'shared' else
                            owner if owner.startswith(PAGE_TAB_PREFIX)
                            else f'{PAGE_TAB_PREFIX}{owner}' if owner else edit_target)
         return (on, no_update, no_update, no_update,
@@ -3774,7 +3843,7 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
     owner_key = None
     if kind == 'filter':
         owner_key, owner_separator, raw_index = raw_index.rpartition(':')
-        if not owner_separator or owner_key == 'create_tab':
+        if not owner_separator or owner_key == 'shared':
             owner_key = None
         else:
             owner_key = f'{PAGE_TAB_PREFIX}{owner_key}'
@@ -3963,14 +4032,36 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         Output('graph-split-counts-data', 'data'),
         Output({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     ],
-    [Input('config-command', 'data')],
+    [Input('config-command', 'data'), Input('t-mon-tabs', 'value')],
+    [State('dashboard-pages', 'data')],
     prevent_initial_call=True,
 )
-def apply_config_layout(command):
-    """Restore the layout controls carried by an imported configuration."""
-    if not command or not command.get('config'):
+def apply_config_layout(command, tab=None, pages=None):
+    """Restore layout controls from a config or the selected custom page."""
+    triggered = dash.callback_context.triggered or [{}]
+    if 'config-command' in (triggered[0].get('prop_id') or ''):
+        if not command or not command.get('config'):
+            raise PreventUpdate
+        config = command['config']
+        config_tab = config.get('active_tab') or tab
+        config_tabs = config.get('tabs') or []
+        if isinstance(config_tabs, list) and isinstance(config_tab, str):
+            selected_page = next((page for page in config_tabs
+                                  if isinstance(page, dict)
+                                  and (page.get('id') == config_tab
+                                       or f"{PAGE_TAB_PREFIX}{page.get('id')}" == config_tab)),
+                                 None)
+        else:
+            selected_page = None
+        layout = ((selected_page or {}).get('layout')
+                  or config.get('layout') or {})
+    elif isinstance(tab, str) and tab.startswith(PAGE_TAB_PREFIX):
+        page = page_by_key(pages, tab)
+        if page is None:
+            raise PreventUpdate
+        layout = page.get('layout') or {}
+    else:
         raise PreventUpdate
-    layout = command['config'].get('layout') or {}
     legacy = tuple(layout.get(key, no_update) for key in
                    ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
     raw_counts = layout.get('graph-split-counts', [2, 2])
