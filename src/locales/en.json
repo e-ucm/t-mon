@@ -73,6 +73,7 @@
   "visual.mode.single": "Single-select",
   "visual.add": "Add to page",
   "visual.add_visualisation": "Add visualisation",
+  "visual.preview": "Preview",
   "visual.open": "Add a visualisation or filter",
   "visual.cancel": "Cancel",
   "visual.added": "Added.",

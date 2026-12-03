@@ -1722,7 +1722,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     key = page_key(tab)
     if ('item-add' in triggered_prop_id and int(item_add_n or 0) > 0
             and target is not None):
-        key = page_key(target) or key
+        target_page = str(target).rsplit('|', 1)[0]
+        key = page_key(target_page) or key
     target_charts, target_filters = items_for_key(key, pages, charts, filters)
     status = ''
     has_data = False
@@ -1998,7 +1999,17 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     status = I18n.t('visual.added')
                     dashboard_changed = True
                 else:
-                    target_charts = current + [spec]
+                    position = None
+                    if isinstance(target, str):
+                        try:
+                            slot_key, raw_position = target.rsplit('|', 1)
+                            if slot_key == (key or ''):
+                                position = int(raw_position)
+                        except (ValueError, TypeError):
+                            position = None
+                    insert_at = (min(max(position, 0), len(current))
+                                 if position is not None else len(current))
+                    target_charts = current[:insert_at] + [spec] + current[insert_at:]
                     status = I18n.t('visual.added')
                     dashboard_changed = True
 
@@ -2748,8 +2759,9 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
         for index in range(slot_count):
             button = copy.deepcopy(template)
             button.n_clicks = 0
+            position = start + len(shown) + index
             button.id = {'type': 'item-add-slot',
-                         'index': f"{raw_target}|{index}" if slot_count > 1
+                         'index': f"{raw_target}|{position}" if slot_count > 1
                          else raw_target}
             style = dict(button.style or {})
             if not graphs:
@@ -2883,6 +2895,8 @@ def edit_floater_create_panel():
                     ], style={'display': 'none', 'marginBottom': '10px'}),
                 ], style={'display': 'none', 'marginBottom': '10px'}),
             ]),
+            html.Div(id='item-preview', children=[],
+                     style={'maxHeight': '380px', 'overflowY': 'auto'}),
             html.Div([
                 html.Button(I18n.t('visual.add'), id='item-add', n_clicks=0,
                             style={'marginRight': '8px'}),
@@ -3654,8 +3668,7 @@ def update_definition_filter_values(values, current):
 )
 def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                         slot_clicks, filter_clicks, cancel_n, add_n, edit_clicks,
-                        default_edit_clicks, new_tab_n, tab, enabled,
-                        page_add_n=None):
+                        default_edit_clicks, new_tab_n, tab, page_add_n, enabled):
     """Edit mode and the floater are controlled separately here.
 
     The Edit button only toggles edit mode. The section buttons open their
@@ -3729,12 +3742,13 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                 page_btn_style(on, tab), btn_style(on),
                 tab_style(on), _FLOATER_HIDDEN, None, None, None, None)
     if (clicked('edit-floater-close.n_clicks') and int(close_n or 0) > 0
-            or clicked('item-cancel.n_clicks') and int(cancel_n or 0) > 0
-            or clicked('page-add.n_clicks') and int(page_add_n or 0) > 0):
+            or clicked('item-cancel.n_clicks') and int(cancel_n or 0) > 0):
         return close_panel()
     if clicked(NEW_TAB_ADD_ID + '.n_clicks') and int(new_tab_n or 0) > 0:
         # Creating a page opens the combined title + layout panel.
         return open_panel('new-page')
+    if clicked('page-add.n_clicks') and int(page_add_n or 0) > 0:
+        return close_panel()
     if clicked('t-mon-tabs.value'):
         # Visiting a tab never opens the floater.
         return close_panel()
@@ -3754,7 +3768,7 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                 'filter-multi')
     if clicked('item-add-slot') and clicked_n('item-add-slot'):
         raw_target = _pattern_index(trigger_prop('item-add-slot'), '.n_clicks')
-        target = str(raw_target).rsplit('|', 1)[0] if raw_target else ''
+        target = str(raw_target) if raw_target else ''
         return (on, no_update, no_update, no_update,
                 no_update, _FLOATER_VISIBLE, 'create', target or page_key(tab),
                 None, 'bar')
@@ -3778,7 +3792,7 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                 'bar')
     if clicked('item-add.n_clicks') and int(add_n or 0) > 0:
         return (on, no_update, no_update, no_update,
-                no_update, _FLOATER_VISIBLE, 'create', no_update, None, 'bar')
+                no_update, _FLOATER_VISIBLE, 'create', page_key(tab), None, 'bar')
     raise PreventUpdate
 
 
@@ -3904,6 +3918,7 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Output('item-filter-values', 'multi'),
         Output('item-filter-target-tab', 'options'),
         Output('item-filter-values', 'options'),
+        Output('item-preview', 'children'),
     ],
     [
         Input('item-kind', 'value'),
@@ -3912,10 +3927,18 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Input('dashboard-pages', 'data'),
         Input('item-column', 'value'),
         Input('item-filter-hidden', 'value'),
+        Input('item-y', 'value'),
+        Input('item-aggregation', 'value'),
+        Input('item-title', 'value'),
+        Input('item-xlabel', 'value'),
+        Input('item-ylabel', 'value'),
+        Input('edit-floater-mode', 'data'),
     ],
 )
-def update_item_modal_fields(kind, lrs_version, panel_style, pages, column,
-                             hidden_values):
+def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=None,
+                             column=None, hidden_values=None, y=None,
+                             aggregation=None, title=None, x_label=None,
+                             y_label=None, floater_mode=None):
     """Offer the columns a generic chart or filter needs.
 
     The game, target and mode pickers belonged to the removed named-visual
@@ -3932,7 +3955,7 @@ def update_item_modal_fields(kind, lrs_version, panel_style, pages, column,
                 _MODAL_HIDDEN, [], _MODAL_HIDDEN, _MODAL_HIDDEN,
                 _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
                 _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
-                hidden_style, values_style, values_multi, [], [])
+                hidden_style, values_style, values_multi, [], [], [])
     df = pd.json_normalize(TMonWidgets.xapiData)
     df = resolve_actor_name_column(df)
     columns = [{'label': column, 'value': column}
@@ -3961,13 +3984,25 @@ def update_item_modal_fields(kind, lrs_version, panel_style, pages, column,
     selected_values = filter_options(df, column) if column else []
     y_options = ([{'label': COUNT_LABEL, 'value': COUNT_LABEL}] + [
         {'label': column, 'value': column} for column in numeric_columns(df)])
+    preview = []
+    if (floater_mode == 'create' and kind in CHART_TYPES and column):
+        preview_spec = normalise_spec({
+            'type': kind, 'x': column, 'y': y or COUNT_LABEL,
+            'aggregation': aggregation or 'count',
+            'title': title, 'x_label': x_label, 'y_label': y_label,
+        }, df)
+        if preview_spec is not None:
+            preview = [html.H4(I18n.t('visual.preview'),
+                               style={'margin': '12px 0 4px'}),
+                       dcc.Graph(figure=build_chart(df, preview_spec),
+                                 config={'displayModeBar': False})]
     return ([], columns, [], None, [], None,
             _MODAL_HIDDEN, column_style, _MODAL_HIDDEN, _MODAL_HIDDEN,
             labels_style, y_options, labels_style, filter_style,
             _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
             _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
             hidden_style, values_style, values_multi,
-            tab_options, selected_values)
+            tab_options, selected_values, preview)
 
 
 @callback(

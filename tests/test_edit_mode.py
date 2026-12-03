@@ -172,7 +172,7 @@ def test_page_state_arguments_follow_dash_input_then_state_order():
 def test_edit_toggle_only_switches_edit_mode(monkeypatch):
     _ctx(monkeypatch, 'edit-toggle.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        1, 0, 0, 0, [], [], 0, 0, [], [], 0, None, False)
+        1, 0, 0, 0, [], [], 0, 0, [], [], 0, None, 0, False)
     enabled, label, page_style, config_style, \
         tab_style, floater_style, mode, target, edit, kind = result
     assert enabled is True
@@ -184,7 +184,7 @@ def test_edit_toggle_only_switches_edit_mode(monkeypatch):
     assert edit is None
 
     result = TMonWidget.toggle_edit_floater(
-        1, 0, 0, 0, [], [], 0, 0, [], [], 0, None, True)
+        1, 0, 0, 0, [], [], 0, 0, [], [], 0, None, 0, True)
     enabled, label, page_style, config_style, \
         tab_style, floater_style, mode, target, edit, kind = result
     assert enabled is False
@@ -197,7 +197,7 @@ def test_edit_toggle_only_switches_edit_mode(monkeypatch):
 def test_close_only_closes_the_floater(monkeypatch):
     _ctx(monkeypatch, 'edit-floater-close.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 1, 0, 0, [], [], 0, 0, [], [], 0, None, True)
+        0, 1, 0, 0, [], [], 0, 0, [], [], 0, None, 0, True)
     assert result[0] is True  # still in edit mode; Edit/Done exits it
     assert result[5]['display'] == 'none'
     assert result[5]['position'] == 'fixed'
@@ -211,7 +211,7 @@ def test_section_buttons_open_their_own_panel(monkeypatch):
     ):
         _ctx(monkeypatch, button)
         result = TMonWidget.toggle_edit_floater(
-            0, 0, *values, [], [], 0, 0, [], [], 0, None, False)
+            0, 0, *values, [], [], 0, 0, [], [], 0, None, 0, False)
         assert result[0] is True
         assert result[4]['display'] == 'block'
         assert result[5]['display'] == 'flex'
@@ -222,8 +222,7 @@ def test_section_buttons_open_their_own_panel(monkeypatch):
 def test_submit_new_page_closes_the_floater(monkeypatch):
     _ctx(monkeypatch, 'page-add.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', True,
-        page_add_n=1)
+        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', 1, True)
     assert result[5]['display'] == 'none'
     assert result[6] is None
 
@@ -231,20 +230,27 @@ def test_submit_new_page_closes_the_floater(monkeypatch):
 def test_new_tab_opens_the_combined_page_panel(monkeypatch):
     _ctx(monkeypatch, 'new-tab-add.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [], 0, 0, [], [], 1, None, True)
+        0, 0, 0, 0, [], [], 0, 0, [], [], 1, None, 0, True)
     assert result[5]['display'] == 'flex'
     assert result[6] == 'new-page'
+
+
+def test_add_slot_targets_a_selected_grid_cell(monkeypatch):
+    _ctx(monkeypatch, '{"index":"page:p1|3","type":"item-add-slot"}.n_clicks')
+    result = TMonWidget.toggle_edit_floater(
+        0, 0, 0, 0, [0, 0, 0, 1], [], 0, 0, [], [], 0, 'page:p1', 0, True)
+    assert result[7] == 'page:p1|3'
 
 
 def test_chart_and_filter_slots_open_their_own_form_modes(monkeypatch):
     _ctx(monkeypatch, '{"index":"page:p1","type":"item-add-slot"}.n_clicks')
     chart = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, 'page:p1', True)
+        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, 'page:p1', 0, True)
     assert chart[9] == 'bar'
 
     _ctx(monkeypatch, '{"index":"p1","type":"filter-add-slot"}.n_clicks')
     filter_form = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [1], 0, 0, [], [], 0, 'page:p1', True)
+        0, 0, 0, 0, [], [1], 0, 0, [], [], 0, 'page:p1', 0, True)
     assert filter_form[9] == 'filter-multi'
 
 
@@ -275,7 +281,8 @@ def test_filter_hidden_values_are_only_visible_when_hidden_is_selected(monkeypat
         {'actor': {'name': 'a'}, 'object': {'id': 'x'}},
     ])
     visible = TMonWidget.update_item_modal_fields(
-        'filter-multi', None, {'display': 'block'}, [], 'actor.name', [])
+        'filter-multi', None, {'display': 'block'}, [], 'actor.name', [],
+        floater_mode='create')
     assert visible[14] == {'display': 'none'}  # visualisation fields
     assert visible[15] == {'display': 'block'}  # filter fields
     assert visible[16] == {'display': 'block'}  # Hidden checkbox
@@ -283,7 +290,8 @@ def test_filter_hidden_values_are_only_visible_when_hidden_is_selected(monkeypat
     assert visible[18] is True  # multi-select values
 
     hidden = TMonWidget.update_item_modal_fields(
-        'filter-single', None, {'display': 'block'}, [], 'actor.name', ['hidden'])
+        'filter-single', None, {'display': 'block'}, [], 'actor.name', ['hidden'],
+        floater_mode='create')
     assert hidden[16] == {'display': 'block'}
     assert hidden[17] == {'display': 'block'}
     assert hidden[18] is False  # single-select values
@@ -303,13 +311,13 @@ def test_new_slots_appearing_do_not_open_the_create_panel(monkeypatch):
     monkeypatch.setattr(dash, 'callback_context', Ctx())
     with pytest.raises(PreventUpdate):
         TMonWidget.toggle_edit_floater(
-            0, 0, 0, 0, [1, 0], [], 0, 0, [], [], 0, 'page:new', True)
+            0, 0, 0, 0, [1, 0], [], 0, 0, [], [], 0, 'page:new', 0, True)
 
 
 def test_switching_tabs_does_not_show_the_floater(monkeypatch):
     _ctx(monkeypatch, 't-mon-tabs.value')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p2', True)
+        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p2', 0, True)
     assert result[0] is True  # edit mode unchanged
     assert result[5]['display'] == 'none'
     assert result[6] is None
@@ -318,7 +326,7 @@ def test_switching_tabs_does_not_show_the_floater(monkeypatch):
 def test_cancel_closes_the_floater(monkeypatch):
     _ctx(monkeypatch, 'item-cancel.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [], 1, 0, [], [], 0, None, True)
+        0, 0, 0, 0, [], [], 1, 0, [], [], 0, None, 0, True)
     assert result[0] is True  # still in edit mode
     assert result[5]['display'] == 'none'
     assert result[5]['position'] == 'fixed'
@@ -334,7 +342,7 @@ def test_close_wins_even_when_another_input_triggered_too(monkeypatch):
 
     monkeypatch.setattr(dash, 'callback_context', Ctx())
     result = TMonWidget.toggle_edit_floater(
-        0, 1, 0, 0, [1], [], 0, 0, [], [], 0, None, True)
+        0, 1, 0, 0, [1], [], 0, 0, [], [], 0, None, 0, True)
     assert result[5]['display'] == 'none'
     assert result[6] is None
 
@@ -474,7 +482,7 @@ def test_tab_remove_asks_before_removing(monkeypatch):
 def test_edit_button_opens_the_floater_create_panel_for_an_existing_item(monkeypatch):
     _ctx(monkeypatch, '{"index":"chart:0","type":"item-edit"}.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [], 0, 0, [1], [], 0, 'page:p1', True)
+        0, 0, 0, 0, [], [], 0, 0, [1], [], 0, 'page:p1', 0, True)
     assert result[5]['display'] == 'flex'
     assert result[6] == 'create'
     assert result[7] == 'page:p1'
@@ -484,7 +492,7 @@ def test_edit_button_opens_the_floater_create_panel_for_an_existing_item(monkeyp
 def test_add_slot_switches_the_floater_to_create_mode(monkeypatch):
     _ctx(monkeypatch, '{"index":"page:p1","type":"item-add-slot"}.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, 'page:p1', True)
+        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, 'page:p1', 0, True)
     assert result[6] == 'create'
     assert result[7] == 'page:p1'
     assert result[8] is None
@@ -494,9 +502,9 @@ def test_layout_slot_click_targets_its_page(monkeypatch):
     _ctx(monkeypatch,
          '{"index":"page:p1|1","type":"item-add-slot"}.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, None, True)
+        0, 0, 0, 0, [1], [], 0, 0, [], [], 0, None, 0, True)
     assert result[6] == 'create'
-    assert result[7] == 'page:p1'
+    assert result[7] == 'page:p1|1'
     assert result[8] is None
 
 
@@ -538,12 +546,12 @@ def test_edit_page_button_is_hidden_on_home_and_xapi_tabs(monkeypatch):
     for tab in ('home_tab', 'xapi_data'):
         _ctx(monkeypatch, 'edit-toggle.n_clicks')
         result = TMonWidget.toggle_edit_floater(
-            1, 0, 0, 0, [], [], 0, 0, [], [], 0, tab, False)
+            1, 0, 0, 0, [], [], 0, 0, [], [], 0, tab, 0, False)
         assert result[2] == {'display': 'none'}
 
     _ctx(monkeypatch, 'edit-toggle.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        1, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', False)
+        1, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', 0, False)
     assert result[2] == {'marginLeft': '6px'}
 
 
@@ -601,7 +609,7 @@ def test_filter_add_slot_opens_create_panel_with_a_filter(monkeypatch):
     _ctx(monkeypatch,
          '{"index":"p1","type":"filter-add-slot"}.n_clicks')
     result = TMonWidget.toggle_edit_floater(
-        0, 0, 0, 0, [], [1], 0, 0, [], [], 0, 'page:p1', True)
+        0, 0, 0, 0, [], [1], 0, 0, [], [], 0, 'page:p1', 0, True)
     assert result[6] == 'create'
     assert result[7] == 'page:p1'
     assert result[8] is None
@@ -627,6 +635,20 @@ def test_filter_prefill_restores_metadata_and_default_target():
     fresh = TMonWidget.prefill_item_modal(
         None, 'filter-multi', 'page:p2', [], [], pages, tab_options=options)
     assert fresh[10] == 'p2'
+
+
+def test_chart_editor_preview_uses_current_form_fields(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'one'}},
+        {'actor': {'name': 'Grace'}, 'object': {'id': 'two'}},
+    ])
+    result = TMonWidget.update_item_modal_fields(
+        'bar', None, {'display': 'block'}, [], 'actor.name', [],
+        title='Players', floater_mode='create')
+
+    preview = result[-1]
+    assert any(isinstance(node, dcc.Graph) for node in _walk(html.Div(preview)))
+    assert preview[1].figure.layout.title.text == 'Players'
 
 
 def test_popup_is_prefilled_with_the_graph_and_its_labels():
@@ -710,6 +732,22 @@ def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):
         pages, [], [], None,
         pending_remove='p1')
     assert [page['id'] for page in result[0]] == ['p2']
+
+
+def test_new_chart_is_inserted_at_clicked_layout_slot(monkeypatch):
+    _ctx(monkeypatch, 'item-add.n_clicks')
+    pages = [{'id': 'p1', 'name': 'Page', 'charts': [
+        _spec(title='First'), _spec(title='Second')], 'filters': []}]
+    result = TMonWidget.update_page_state(
+        None, None, None, 1, None, None, {'display': 'block'}, None,
+        None, None, 0, 'page:p1', 'page:p1|1', None, None,
+        'bar', None, 'actor.name', None, None, None,
+        pages, [], [], None,
+        item_title='Inserted', item_y=COUNT_LABEL, item_aggregation='count')
+
+    charts = result[0][0]['charts']
+    assert [chart.get('title') for chart in charts] == [
+        'First', 'Inserted', 'Second']
 
 
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
