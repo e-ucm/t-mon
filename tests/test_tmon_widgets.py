@@ -329,6 +329,7 @@ def test_empty_page_shows_one_big_slot_for_one_layout():
     grid = TMonWidget.arrange_graphs(_empty_page_content(), 'one', 3, 2, 1)
     slots = _slots(grid)
     assert len(slots) == 1
+    assert slots[0].id['index'] == 'page:p1|0'
     assert slots[0].style['display'] == 'block'
     assert slots[0].style['width'] == '100%'
     assert slots[0].style['height'] == '180px'
@@ -440,6 +441,39 @@ def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
     assert not links
     assert all(not str(getattr(link, 'href', '')).startswith('/simlet/')
                for link in anchors)
+
+
+def test_custom_page_uses_its_saved_layout_on_first_render(monkeypatch):
+    import dash
+
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 't-mon-tabs.value'}]})())
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [])
+    arranged = {}
+
+    def capture_layout(content, layout, rows, columns, page, split_columns=2,
+                       split_counts=None):
+        arranged.update(layout=layout, rows=rows, columns=columns,
+                        page=page, split_columns=split_columns,
+                        split_counts=split_counts)
+        return content
+
+    monkeypatch.setattr(TMonWidget, 'arrange_graphs', capture_layout)
+    TMonWidget.update_output(
+        'page:p1', panel_style={'display': 'block'},
+        dashboard_pages=[{
+            'id': 'p1', 'name': 'Saved layout', 'charts': [], 'filters': [],
+            'layout': {
+                'graph-layout': 'vertical', 'graph-rows': 4,
+                'graph-columns': 1, 'graph-vertical-count': 4,
+                'graph-horizontal-count': 2, 'graph-page': 1,
+            },
+        }])
+
+    assert arranged['layout'] == 'vertical'
+    assert arranged['rows'] == 4
+    assert arranged['columns'] == 1
 
 
 def test_upload_dashboard_tab_shows_its_content(monkeypatch):

@@ -828,12 +828,20 @@ def update_tab(style, config_command, stateUrl, app_path=None):
     if style != {"display": "block"}:
         raise PreventUpdate
 
-    path = str(stateUrl or app_path or "")
+    # `url-t-mon` can contain only the dashboard's internal route, such as
+    # `/dashboard/tab=home_tab`. Use the outer URL when it identifies a SIMVA
+    # dashboard so we load the right per-user JSON instead of treating that
+    # internal route as a named dashboard.
+    outer_path = str(app_path or "")
+    internal_path = str(stateUrl or "")
+    path = (outer_path if dashboard_context(outer_path)
+            else internal_path or outer_path)
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
     has_dashboard = dashboard_match is not None
     dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
-    requested_tab = get_value_from_url(path, "tab=")
+    requested_tab = (get_value_from_url(internal_path, "tab=")
+                     or get_value_from_url(outer_path, "tab="))
     config_command_value = no_update
     parsed = None
 
@@ -859,6 +867,11 @@ def update_tab(style, config_command, stateUrl, app_path=None):
         }
     else:
         new_tab = requested_tab or "home_tab"
+
+    if isinstance(config_command_value, dict):
+        # The URL may select a different tab than the dashboard's saved
+        # active_tab. Layout restoration must follow the tab we actually select.
+        config_command_value['active_tab'] = new_tab
 
     # A session dashboard with no dashboard name in the URL opens with no tab
     # selected: the page shows the simlet/session names first. An explicit
@@ -2330,18 +2343,21 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             split_columns = arrangement.get('graph-split-columns', 2)
             split_counts = arrangement.get('graph-split-counts', [2, 2])
         elif tab.startswith(PAGE_TAB_PREFIX):
-            # Each custom tab owns its graph layout; do not let a previous tab's
-            # grid dimensions dictate this page's empty slots or chart arrangement.
+            # The per-tab layout is persisted with dashboard-pages. Resolve it
+            # before rendering this tab so a stale global control value cannot
+            # render the previous page's 2x3 grid during initial load/navigation.
             page = page_by_key(dashboard_pages, tab) or {}
             arrangement = page.get('layout') or {}
-            graph_layout = arrangement.get('graph-layout', graph_layout)
-            graph_rows = arrangement.get('graph-rows', graph_rows)
-            graph_columns = arrangement.get('graph-columns', graph_columns)
+            graph_layout = arrangement.get('graph-layout', 'one')
+            graph_rows = arrangement.get('graph-rows', 3)
+            graph_columns = arrangement.get('graph-columns', 2)
             graph_page = arrangement.get('graph-page', 1)
-            vertical_count = arrangement.get('graph-vertical-count', vertical_count)
-            horizontal_count = arrangement.get('graph-horizontal-count', horizontal_count)
-            split_columns = arrangement.get('graph-split-columns', split_columns)
-            split_counts = arrangement.get('graph-split-counts', split_counts)
+            vertical_count = arrangement.get(
+                'graph-vertical-count', graph_rows if graph_layout == 'vertical' else 3)
+            horizontal_count = arrangement.get(
+                'graph-horizontal-count', graph_columns if graph_layout == 'horizontal' else 2)
+            split_columns = arrangement.get('graph-split-columns', 2)
+            split_counts = arrangement.get('graph-split-counts', [2, 2])
         if graph_layout == 'vertical':
             graph_rows = vertical_count
         elif graph_layout == 'horizontal':
@@ -2766,9 +2782,11 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
             button = copy.deepcopy(template)
             button.n_clicks = 0
             position = start + len(shown) + index
+            # Always include the absolute chart insertion index, even when
+            # there is only one visible slot. Without it, the callback treats
+            # that slot as an append-at-end action and loses its position.
             button.id = {'type': 'item-add-slot',
-                         'index': f"{raw_target}|{position}" if slot_count > 1
-                         else raw_target}
+                         'index': f"{raw_target}|{position}"}
             style = dict(button.style or {})
             if not graphs:
                 # An empty new page shows its slots even before edit mode.
@@ -4061,8 +4079,8 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         Output('graph-split-counts-data', 'data'),
         Output({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     ],
-    [Input('config-command', 'data'), Input('t-mon-tabs', 'value')],
-    [State('dashboard-pages', 'data')],
+    [Input('config-command', 'data'), Input('t-mon-tabs', 'value'),
+     Input('dashboard-pages', 'data')],
     prevent_initial_call=True,
 )
 def apply_config_layout(command, tab=None, pages=None):
@@ -4091,17 +4109,35 @@ def apply_config_layout(command, tab=None, pages=None):
         layout = page.get('layout') or {}
     else:
         raise PreventUpdate
-    legacy = tuple(layout.get(key, no_update) for key in
-                   ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
+    # A page/config may contain only the layout fields it changed. Returning
+    # no_update for missing values leaves dimensions from the previously open
+    # dashboard in place, so a reload can render the wrong grid. Restore a full
+    # normalized layout, using the legacy dimensions as fallbacks for the
+    # vertical/horizontal controls.
+    layout_name = layout.get('graph-layout', 'one')
+    rows = layout.get('graph-rows', 3)
+    columns = layout.get('graph-columns', 2)
+    vertical_count = layout.get(
+        'graph-vertical-count', rows if layout_name == 'vertical' else 3)
+    horizontal_count = layout.get(
+        'graph-horizontal-count', columns if layout_name == 'horizontal' else 2)
     raw_counts = layout.get('graph-split-counts', [2, 2])
-    split_counts = (list(raw_counts) if isinstance(raw_counts, list) else [2, 2])[
-        :MAX_GRAPHS_PER_PAGE]
-    split_columns = min(MAX_GRAPHS_PER_PAGE,
-                        max(1, int(layout.get('graph-split-columns', 2) or 1)))
-    split_counts.extend([2] * (split_columns - len(split_counts)))
-    return (*legacy, layout.get('graph-vertical-count', 3),
-            layout.get('graph-horizontal-count', 2), split_columns,
-            split_counts, split_counts + [no_update] *
+    split_counts = list(raw_counts) if isinstance(raw_counts, list) else [2, 2]
+    split_columns = layout.get('graph-split-columns', 2)
+    restored = page_layout_from_controls(
+        layout_name, rows, columns, vertical_count, horizontal_count,
+        split_columns, split_counts)
+    try:
+        restored_page = max(1, int(layout.get('graph-page', 1) or 1))
+    except (TypeError, ValueError):
+        restored_page = 1
+    split_counts = restored['graph-split-counts']
+    return (restored['graph-layout'], restored['graph-rows'],
+            restored['graph-columns'], restored_page,
+            restored['graph-vertical-count'],
+            restored['graph-horizontal-count'],
+            restored['graph-split-columns'], split_counts,
+            split_counts + [no_update] *
             (MAX_GRAPHS_PER_PAGE - len(split_counts)))
 
 

@@ -685,6 +685,50 @@ def test_new_page_layout_uses_selected_orientation_and_counts():
     assert (horizontal['graph-rows'], horizontal['graph-columns']) == (1, 5)
 
 
+def test_reload_restores_complete_active_page_layout(monkeypatch):
+    _ctx(monkeypatch, 't-mon-tabs.value')
+    config = {
+        'active_tab': 'page:p1',
+        'layout': {'graph-layout': 'one'},
+        'tabs': [{
+            'id': 'p1', 'name': 'Page', 'charts': [], 'filters': [],
+            'layout': {
+                'graph-layout': 'vertical', 'graph-rows': 4,
+                'graph-columns': 1, 'graph-vertical-count': 4,
+            },
+        }],
+    }
+
+    restored = TMonWidget.apply_config_layout(
+        None, 'page:p1', config['tabs'])
+
+    assert restored[:7] == ('vertical', 4, 1, 1, 4, 2, 2)
+    assert restored[7] == [2, 2]
+
+
+def test_update_tab_loads_dashboard_from_outer_simva_url(monkeypatch):
+    _ctx(monkeypatch, 'output-t-mon.style')
+    loaded = {}
+
+    def load(dashboard_id, simlet_id, session_id=None):
+        loaded.update(dashboard=dashboard_id, simlet=simlet_id, session=session_id)
+        return {
+            'active_tab': 'page:saved',
+            'tabs': [{'id': 'saved', 'name': 'Saved', 'layout': {
+                'graph-layout': 'vertical', 'graph-rows': 4,
+            }}],
+        }
+
+    monkeypatch.setattr(TMonWidget, 'load_dashboard', load)
+    selected, command = TMonWidget.update_tab(
+        {'display': 'block'}, None, '/dashboard/tab=page%3Asaved',
+        '/simlet/17/session/23/dashboard/default')
+
+    assert loaded == {'dashboard': 'default', 'simlet': '17', 'session': '23'}
+    assert selected == 'page:saved'
+    assert command['config']['tabs'][0]['layout']['graph-rows'] == 4
+
+
 def test_new_tab_is_saved_to_the_active_dashboard_and_survives_reload(
         monkeypatch, tmp_path):
     from TMonWidgets.PageConfig import load_dashboard
@@ -754,7 +798,11 @@ def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):
     assert [page['id'] for page in result[0]] == ['p2']
 
 
-def test_new_chart_is_inserted_at_clicked_layout_slot(monkeypatch):
+def test_new_chart_is_inserted_at_clicked_layout_slot_and_saved(
+        monkeypatch, tmp_path):
+    from TMonWidgets.PageConfig import load_dashboard
+
+    monkeypatch.setenv('TMON_DASHBOARD_ROOT', str(tmp_path))
     _ctx(monkeypatch, 'item-add.n_clicks')
     pages = [{'id': 'p1', 'name': 'Page', 'charts': [
         _spec(title='First'), _spec(title='Second')], 'filters': []}]
@@ -763,10 +811,14 @@ def test_new_chart_is_inserted_at_clicked_layout_slot(monkeypatch):
         None, None, 0, 'page:p1', 'page:p1|1', None, None,
         'bar', None, 'actor.name', None, None, None,
         pages, [], [], None,
-        item_title='Inserted', item_y=COUNT_LABEL, item_aggregation='count')
+        item_title='Inserted', item_y=COUNT_LABEL, item_aggregation='count',
+        app_path='/simlet/17/session/23/dashboard/default')
 
     charts = result[0][0]['charts']
     assert [chart.get('title') for chart in charts] == [
+        'First', 'Inserted', 'Second']
+    saved = load_dashboard('default', '17', '23')
+    assert [chart.get('title') for chart in saved['tabs'][0]['charts']] == [
         'First', 'Inserted', 'Second']
 
 
