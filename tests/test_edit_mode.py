@@ -616,7 +616,7 @@ def test_filter_add_slot_opens_create_panel_with_a_filter(monkeypatch):
     assert result[9] == 'filter-multi'
 
 
-def test_filter_prefill_restores_metadata_and_default_target():
+def test_filter_edit_does_not_prefill_filter_metadata():
     pages = [
         {'id': 'p1', 'name': 'First', 'charts': [], 'filters': [
             {'column': 'actor.name', 'mode': 'single', 'values': ['a'],
@@ -630,11 +630,26 @@ def test_filter_prefill_restores_metadata_and_default_target():
         {'index': 'filter:p1:0'}, 'filter-single', 'page:p1', [], [], pages,
         tab_options=options)
     assert edited[0] == 'filter-single'
-    assert edited[1] == 'actor.name'
-    assert edited[8:] == ('Player', ['hidden'], 'p2', 'a')
+    assert edited[1] is None
+    assert edited[8:] == ('', [], None, [])
     fresh = TMonWidget.prefill_item_modal(
         None, 'filter-multi', 'page:p2', [], [], pages, tab_options=options)
     assert fresh[10] == 'p2'
+
+
+def test_filter_apply_to_only_offers_tabs_present_on_dashboard(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'one'}},
+    ])
+    monkeypatch.setattr(TMonWidget, 'DASHBOARD_DEFINITION', {
+        'tabs': [{'id': 'missing', 'title': 'Not on this dashboard'}],
+    })
+    result = TMonWidget.update_item_modal_fields(
+        'filter-multi', None, {'display': 'block'}, [
+            {'id': 'p1', 'name': 'Current tab'},
+        ])
+
+    assert result[19] == [{'label': 'Current tab', 'value': 'p1'}]
 
 
 def test_chart_editor_preview_uses_current_form_fields(monkeypatch):
@@ -670,7 +685,8 @@ def test_new_page_layout_uses_selected_orientation_and_counts():
     assert (horizontal['graph-rows'], horizontal['graph-columns']) == (1, 5)
 
 
-def test_new_tab_is_saved_in_simlet_dashboard_document(monkeypatch, tmp_path):
+def test_new_tab_is_saved_to_the_active_dashboard_and_survives_reload(
+        monkeypatch, tmp_path):
     from TMonWidgets.PageConfig import load_dashboard
 
     monkeypatch.setenv('TMON_DASHBOARD_ROOT', str(tmp_path))
@@ -681,14 +697,18 @@ def test_new_tab_is_saved_in_simlet_dashboard_document(monkeypatch, tmp_path):
         None, None, 0, 'home_tab', None, 'New tab', None,
         None, None, None, None, None, None,
         [], [], [], None, None,
-        dashboard_pathname='/simlet/17/dashboard/default',
+        # The nested dashboard Location can still have an internal-only path;
+        # the outer URL is the active dashboard's authoritative identity.
+        app_path='/simlet/17/session/23/dashboard/default',
+        dashboard_pathname='/dashboard/tab=home_tab',
         graph_layout='vertical', graph_rows=3, graph_columns=2,
         vertical_count=4, horizontal_count=5)
 
-    saved = load_dashboard('default', '17')
+    saved = load_dashboard('default', '17', '23')
     assert saved['tabs'][0]['name'] == 'New tab'
     assert saved['tabs'][0]['layout']['graph-layout'] == 'vertical'
     assert saved['tabs'][0]['layout']['graph-columns'] == 1
+    assert load_dashboard('default', '17') is None
     assert result[3] == I18n.t('dashboard.saved')
 
 

@@ -1917,15 +1917,17 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                              else [item_filter_values] if item_filter_values else [])
             spec = normalise_filter({
                 **old_filter,
-                'column': item_column,
+                'column': item_column or old_filter.get('column'),
                 'mode': 'multi' if kind == 'filter-multi' else 'single',
-                'name': item_filter_name,
-                'hidden': bool(item_filter_hidden and 'hidden' in item_filter_hidden),
+                'name': item_filter_name or old_filter.get('name', ''),
+                'hidden': (bool(item_filter_hidden and 'hidden' in item_filter_hidden)
+                           if item_filter_hidden else bool(old_filter.get('hidden'))),
                 'target_tab': (str(item_filter_target_tab).removeprefix(PAGE_TAB_PREFIX)
                                if item_filter_target_tab else
+                               old_filter.get('target_tab') or
                                str(target or '').removeprefix(PAGE_TAB_PREFIX)),
-                'values': (filter_values if item_filter_hidden
-                           and 'hidden' in item_filter_hidden else []),
+                'values': (filter_values if filter_values else
+                           old_filter.get('values', [])),
             })
             if spec is not None and filter_index is not None:
                 owner_filters[filter_index] = spec
@@ -2030,7 +2032,11 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     filters = filters[:MAX_PAGE_FILTERS]
     if dashboard_changed:
         try:
-            identity = dashboard_context(dashboard_pathname or pathname)
+            # The outer browser URL identifies the simlet/session/dashboard.
+            # The dashboard's nested Location contains only the internal route
+            # (for example `/dashboard/tab=...`) and cannot identify the file.
+            identity = (dashboard_context(app_path)
+                        or dashboard_context(dashboard_pathname or pathname))
         except (TypeError, ValueError) as error:
             identity = None
             status = f"{I18n.t('dashboard.save_error')}: {error}"
@@ -3877,13 +3883,11 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         values = spec.get('values') or []
         kind = 'filter-single' if mode == 'single' else 'filter-multi'
         selected_value = (values[0] if values else None) if mode == 'single' else values
-        return (kind,
-                spec.get('column') if isinstance(spec, dict) else None,
-                no_update, '', '', '', None, no_update,
-                spec.get('name') or '',
-                ['hidden'] if spec.get('hidden') else [],
-                spec.get('target_tab') or str(owner_key or target or '').removeprefix(PAGE_TAB_PREFIX),
-                selected_value)
+        # Keep the filter's stored metadata out of the editor's initial values.
+        # The user can still choose replacements; blank fields are treated as
+        # unchanged when the filter is saved.
+        return (kind, None, no_update, '', '', '', None, no_update,
+                '', [], None, [])
     if not (0 <= index < len(target_charts)):
         raise PreventUpdate
     spec = target_charts[index] if isinstance(target_charts[index], dict) else {}
@@ -3971,16 +3975,6 @@ def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=Non
         if isinstance(page, dict) and page.get('id')
         and str(page.get('id')) not in ('home_tab', DefaultDashboard.XAPI_TAB_ID)
     ]
-    if DASHBOARD_DEFINITION:
-        known_targets = {option['value'] for option in tab_options}
-        tab_options.extend(
-            {'label': tab_def.get('title') or tab_def.get('id'),
-             'value': str(tab_def.get('id'))}
-            for tab_def in DASHBOARD_DEFINITION.get('tabs', [])
-            if isinstance(tab_def, dict) and tab_def.get('id')
-            and tab_def.get('id') not in known_targets
-            and tab_def.get('id') != DefaultDashboard.XAPI_TAB_ID
-        )
     selected_values = filter_options(df, column) if column else []
     y_options = ([{'label': COUNT_LABEL, 'value': COUNT_LABEL}] + [
         {'label': column, 'value': column} for column in numeric_columns(df)])
