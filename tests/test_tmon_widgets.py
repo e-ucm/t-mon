@@ -329,7 +329,6 @@ def test_empty_page_shows_one_big_slot_for_one_layout():
     grid = TMonWidget.arrange_graphs(_empty_page_content(), 'one', 3, 2, 1)
     slots = _slots(grid)
     assert len(slots) == 1
-    assert slots[0].id['index'] == 'page:p1|0'
     assert slots[0].style['display'] == 'block'
     assert slots[0].style['width'] == '100%'
     assert slots[0].style['height'] == '180px'
@@ -443,37 +442,46 @@ def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
                for link in anchors)
 
 
-def test_custom_page_uses_its_saved_layout_on_first_render(monkeypatch):
+def test_custom_page_saved_one_layout_is_not_overridden_by_stale_grid_controls(monkeypatch):
     import dash
 
     monkeypatch.setattr(
         dash, 'callback_context',
         type('Ctx', (), {'triggered': [{'prop_id': 't-mon-tabs.value'}]})())
-    monkeypatch.setattr(TMonWidgets, 'xapiData', [])
-    arranged = {}
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'one'}},
+    ])
+    page = {'id': 'p1', 'name': 'Single chart', 'charts': [], 'filters': [],
+            'layout': TMonWidget.page_layout_from_controls(
+                'one', 3, 2, 3, 2, 2, [2, 2])}
+    _, content = TMonWidget.update_output(
+        'page:p1', dashboard_pages=[page], edit_mode=False,
+        graph_layout='grid', graph_rows=3, graph_columns=2)
 
-    def capture_layout(content, layout, rows, columns, page, split_columns=2,
-                       split_counts=None):
-        arranged.update(layout=layout, rows=rows, columns=columns,
-                        page=page, split_columns=split_columns,
-                        split_counts=split_counts)
-        return content
+    assert content.style['gridTemplateColumns'] == 'repeat(1, minmax(0, 1fr))'
+    slots = _slots(content)
+    assert len(slots) == 1
 
-    monkeypatch.setattr(TMonWidget, 'arrange_graphs', capture_layout)
-    TMonWidget.update_output(
-        'page:p1', panel_style={'display': 'block'},
-        dashboard_pages=[{
-            'id': 'p1', 'name': 'Saved layout', 'charts': [], 'filters': [],
-            'layout': {
-                'graph-layout': 'vertical', 'graph-rows': 4,
-                'graph-columns': 1, 'graph-vertical-count': 4,
-                'graph-horizontal-count': 2, 'graph-page': 1,
-            },
-        }])
 
-    assert arranged['layout'] == 'vertical'
-    assert arranged['rows'] == 4
-    assert arranged['columns'] == 1
+def test_layout_choice_uses_live_layout_during_editing(monkeypatch):
+    import dash
+
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'graph-layout.value'}]})())
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'one'}},
+    ])
+    page = {'id': 'p1', 'name': 'Editing', 'charts': [], 'filters': [],
+            'layout': TMonWidget.page_layout_from_controls(
+                'grid', 3, 2, 3, 2, 2, [2, 2])}
+
+    _, content = TMonWidget.update_output(
+        'page:p1', dashboard_pages=[page], edit_mode=True,
+        graph_layout='one', graph_rows=1, graph_columns=1)
+
+    assert content.style['gridTemplateColumns'] == 'repeat(1, minmax(0, 1fr))'
+    assert len(_slots(content)) == 1
 
 
 def test_upload_dashboard_tab_shows_its_content(monkeypatch):

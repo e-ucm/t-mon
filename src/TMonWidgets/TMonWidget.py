@@ -828,20 +828,12 @@ def update_tab(style, config_command, stateUrl, app_path=None):
     if style != {"display": "block"}:
         raise PreventUpdate
 
-    # `url-t-mon` can contain only the dashboard's internal route, such as
-    # `/dashboard/tab=home_tab`. Use the outer URL when it identifies a SIMVA
-    # dashboard so we load the right per-user JSON instead of treating that
-    # internal route as a named dashboard.
-    outer_path = str(app_path or "")
-    internal_path = str(stateUrl or "")
-    path = (outer_path if dashboard_context(outer_path)
-            else internal_path or outer_path)
+    path = str(stateUrl or app_path or "")
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
     has_dashboard = dashboard_match is not None
     dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
-    requested_tab = (get_value_from_url(internal_path, "tab=")
-                     or get_value_from_url(outer_path, "tab="))
+    requested_tab = get_value_from_url(path, "tab=")
     config_command_value = no_update
     parsed = None
 
@@ -867,11 +859,6 @@ def update_tab(style, config_command, stateUrl, app_path=None):
         }
     else:
         new_tab = requested_tab or "home_tab"
-
-    if isinstance(config_command_value, dict):
-        # The URL may select a different tab than the dashboard's saved
-        # active_tab. Layout restoration must follow the tab we actually select.
-        config_command_value['active_tab'] = new_tab
 
     # A session dashboard with no dashboard name in the URL opens with no tab
     # selected: the page shows the simlet/session names first. An explicit
@@ -1725,7 +1712,10 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     this callback so stored data and the rendered controls stay consistent.
     """
     triggered = dash.callback_context.triggered
-    triggered_prop_id = triggered[0]['prop_id'] if triggered else ''
+    triggered_prop_ids = [entry.get('prop_id', '') for entry in triggered]
+    triggered_prop_id = triggered_prop_ids[0] if triggered_prop_ids else ''
+    page_add_triggered = any('page-add.n_clicks' in prop_id
+                              for prop_id in triggered_prop_ids)
     pages = [dict(page) for page in (pages or []) if isinstance(page, dict)]
     charts = [spec for spec in (charts or []) if isinstance(spec, dict)]
     filters = [spec for spec in (filters or []) if isinstance(spec, dict)]
@@ -1802,16 +1792,9 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 dashboard_changed = True
                 status = I18n.t('config.status')
 
-    if 'output-t-mon' in triggered_prop_id and panel_style == {"display": "block"}:
-        charts = created_charts_from_url(pathname)
-        filters = page_filters_from_url(pathname)
-        # The working copies are the ones written back at the end, so a shared
-        # link must fill them too rather than being overwritten by stale ones.
-        target_charts, target_filters = charts, filters
-    elif 'page-add' in triggered_prop_id and int(page_add_n or 0) > 0:
-        # The + tab only opens the page form. Persist a new page only after the
-        # user submits that form, otherwise one click followed by submit creates
-        # two pages.
+    if page_add_triggered and int(page_add_n or 0) > 0:
+        # Submit takes priority if closing the floater and creating the tab
+        # trigger this writer together.
         identifier = new_page_id()
         pages.append({
             'id': identifier,
@@ -1825,6 +1808,12 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         selected_tab = f'{PAGE_TAB_PREFIX}{identifier}'
         status = I18n.t('visual.added')
         dashboard_changed = True
+    elif 'output-t-mon' in triggered_prop_id and panel_style == {"display": "block"}:
+        charts = created_charts_from_url(pathname)
+        filters = page_filters_from_url(pathname)
+        # The working copies are the ones written back at the end, so a shared
+        # link must fill them too rather than being overwritten by stale ones.
+        target_charts, target_filters = charts, filters
     elif 'page-rename' in triggered_prop_id and int(page_rename_n or 0) > 0:
         page = page_by_key(pages, key)
         if page is not None:
@@ -1930,17 +1919,15 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                              else [item_filter_values] if item_filter_values else [])
             spec = normalise_filter({
                 **old_filter,
-                'column': item_column or old_filter.get('column'),
+                'column': item_column,
                 'mode': 'multi' if kind == 'filter-multi' else 'single',
-                'name': item_filter_name or old_filter.get('name', ''),
-                'hidden': (bool(item_filter_hidden and 'hidden' in item_filter_hidden)
-                           if item_filter_hidden else bool(old_filter.get('hidden'))),
+                'name': item_filter_name,
+                'hidden': bool(item_filter_hidden and 'hidden' in item_filter_hidden),
                 'target_tab': (str(item_filter_target_tab).removeprefix(PAGE_TAB_PREFIX)
                                if item_filter_target_tab else
-                               old_filter.get('target_tab') or
                                str(target or '').removeprefix(PAGE_TAB_PREFIX)),
-                'values': (filter_values if filter_values else
-                           old_filter.get('values', [])),
+                'values': (filter_values if item_filter_hidden
+                           and 'hidden' in item_filter_hidden else []),
             })
             if spec is not None and filter_index is not None:
                 owner_filters[filter_index] = spec
@@ -2045,11 +2032,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     filters = filters[:MAX_PAGE_FILTERS]
     if dashboard_changed:
         try:
-            # The outer browser URL identifies the simlet/session/dashboard.
-            # The dashboard's nested Location contains only the internal route
-            # (for example `/dashboard/tab=...`) and cannot identify the file.
-            identity = (dashboard_context(app_path)
-                        or dashboard_context(dashboard_pathname or pathname))
+            identity = dashboard_context(dashboard_pathname or pathname)
         except (TypeError, ValueError) as error:
             identity = None
             status = f"{I18n.t('dashboard.save_error')}: {error}"
@@ -2343,21 +2326,20 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             split_columns = arrangement.get('graph-split-columns', 2)
             split_counts = arrangement.get('graph-split-counts', [2, 2])
         elif tab.startswith(PAGE_TAB_PREFIX):
-            # The per-tab layout is persisted with dashboard-pages. Resolve it
-            # before rendering this tab so a stale global control value cannot
-            # render the previous page's 2x3 grid during initial load/navigation.
-            page = page_by_key(dashboard_pages, tab) or {}
-            arrangement = page.get('layout') or {}
-            graph_layout = arrangement.get('graph-layout', 'one')
-            graph_rows = arrangement.get('graph-rows', 3)
-            graph_columns = arrangement.get('graph-columns', 2)
-            graph_page = arrangement.get('graph-page', 1)
-            vertical_count = arrangement.get(
-                'graph-vertical-count', graph_rows if graph_layout == 'vertical' else 3)
-            horizontal_count = arrangement.get(
-                'graph-horizontal-count', graph_columns if graph_layout == 'horizontal' else 2)
-            split_columns = arrangement.get('graph-split-columns', 2)
-            split_counts = arrangement.get('graph-split-counts', [2, 2])
+            # Each custom tab owns its saved layout. While edit mode is active,
+            # the layout controls are the source of truth so changing the layout
+            # choice previews immediately; in view mode, restore the saved page.
+            if not edit_mode:
+                page = page_by_key(dashboard_pages, tab) or {}
+                arrangement = page.get('layout') or {}
+                graph_layout = arrangement.get('graph-layout', graph_layout)
+                graph_rows = arrangement.get('graph-rows', graph_rows)
+                graph_columns = arrangement.get('graph-columns', graph_columns)
+                graph_page = arrangement.get('graph-page', 1)
+                vertical_count = arrangement.get('graph-vertical-count', vertical_count)
+                horizontal_count = arrangement.get('graph-horizontal-count', horizontal_count)
+                split_columns = arrangement.get('graph-split-columns', split_columns)
+                split_counts = arrangement.get('graph-split-counts', split_counts)
         if graph_layout == 'vertical':
             graph_rows = vertical_count
         elif graph_layout == 'horizontal':
@@ -2782,11 +2764,9 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
             button = copy.deepcopy(template)
             button.n_clicks = 0
             position = start + len(shown) + index
-            # Always include the absolute chart insertion index, even when
-            # there is only one visible slot. Without it, the callback treats
-            # that slot as an append-at-end action and loses its position.
             button.id = {'type': 'item-add-slot',
-                         'index': f"{raw_target}|{position}"}
+                         'index': f"{raw_target}|{position}" if slot_count > 1
+                         else raw_target}
             style = dict(button.style or {})
             if not graphs:
                 # An empty new page shows its slots even before edit mode.
@@ -2848,7 +2828,8 @@ def edit_floater_create_panel():
             ], style={'marginBottom': '10px'}),
             html.Div(id='item-column-div', children=[
                 html.Span(I18n.t('visual.column'), style={'marginRight': '6px'}),
-                dcc.Dropdown(id='item-column', options=[]),
+                dcc.Dropdown(id='item-column', options=[],
+                             placeholder=I18n.t('visual.column.select')),
             ], style={'marginBottom': '10px'}),
             html.Div(id='item-visualisation-fields', children=[
                 html.Div(id='item-game-div', children=[
@@ -3687,12 +3668,14 @@ def update_definition_filter_values(values, current):
         Input(NEW_TAB_ADD_ID, 'n_clicks'),
         Input('t-mon-tabs', 'value'),
         Input('page-add', 'n_clicks'),
+        Input('graph-layout', 'value'),
     ],
     [State('edit-mode', 'data')],
 )
 def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                         slot_clicks, filter_clicks, cancel_n, add_n, edit_clicks,
-                        default_edit_clicks, new_tab_n, tab, page_add_n, enabled):
+                        default_edit_clicks, new_tab_n, tab, page_add_n,
+                        layout, enabled):
     """Edit mode and the floater are controlled separately here.
 
     The Edit button only toggles edit mode. The section buttons open their
@@ -3773,6 +3756,13 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         return open_panel('new-page')
     if clicked('page-add.n_clicks') and int(page_add_n or 0) > 0:
         return close_panel()
+    if clicked('graph-layout.value') and layout in {
+            value for value, _ in GRAPH_LAYOUT_OPTIONS}:
+        # Layout selection is edited in the page panel, which stays open. Chart
+        # rendering reads the live value while edit mode is enabled.
+        return (on, no_update, page_btn_style(on, tab), btn_style(on),
+                tab_style(on), _FLOATER_VISIBLE, 'edit-page',
+                no_update, no_update, no_update)
     if clicked('t-mon-tabs.value'):
         # Visiting a tab never opens the floater.
         return close_panel()
@@ -3901,11 +3891,13 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         values = spec.get('values') or []
         kind = 'filter-single' if mode == 'single' else 'filter-multi'
         selected_value = (values[0] if values else None) if mode == 'single' else values
-        # Keep the filter's stored metadata out of the editor's initial values.
-        # The user can still choose replacements; blank fields are treated as
-        # unchanged when the filter is saved.
-        return (kind, None, no_update, '', '', '', None, no_update,
-                '', [], None, [])
+        return (kind,
+                spec.get('column') if isinstance(spec, dict) else None,
+                no_update, '', '', '', None, no_update,
+                spec.get('name') or '',
+                ['hidden'] if spec.get('hidden') else [],
+                spec.get('target_tab') or str(owner_key or target or '').removeprefix(PAGE_TAB_PREFIX),
+                selected_value)
     if not (0 <= index < len(target_charts)):
         raise PreventUpdate
     spec = target_charts[index] if isinstance(target_charts[index], dict) else {}
@@ -3940,7 +3932,6 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Output('item-filter-values', 'multi'),
         Output('item-filter-target-tab', 'options'),
         Output('item-filter-values', 'options'),
-        Output('item-preview', 'children'),
     ],
     [
         Input('item-kind', 'value'),
@@ -3949,18 +3940,10 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         Input('dashboard-pages', 'data'),
         Input('item-column', 'value'),
         Input('item-filter-hidden', 'value'),
-        Input('item-y', 'value'),
-        Input('item-aggregation', 'value'),
-        Input('item-title', 'value'),
-        Input('item-xlabel', 'value'),
-        Input('item-ylabel', 'value'),
-        Input('edit-floater-mode', 'data'),
     ],
 )
 def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=None,
-                             column=None, hidden_values=None, y=None,
-                             aggregation=None, title=None, x_label=None,
-                             y_label=None, floater_mode=None):
+                             column=None, hidden_values=None):
     """Offer the columns a generic chart or filter needs.
 
     The game, target and mode pickers belonged to the removed named-visual
@@ -3972,12 +3955,16 @@ def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=Non
                     and 'hidden' in hidden_values else _MODAL_HIDDEN)
     values_multi = kind == 'filter-multi'
     if panel_style != {'display': 'block'} or not TMonWidgets.xapiData:
+        column_style = (_MODAL_VISIBLE if kind in CHART_TYPES or is_filter
+                        else _MODAL_HIDDEN)
+        filter_style = _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN
+        labels_style = _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN
         return ([], [], [], None, [], None,
-                _MODAL_HIDDEN, _MODAL_HIDDEN, _MODAL_HIDDEN, _MODAL_HIDDEN,
-                _MODAL_HIDDEN, [], _MODAL_HIDDEN, _MODAL_HIDDEN,
+                _MODAL_HIDDEN, column_style, _MODAL_HIDDEN, _MODAL_HIDDEN,
+                labels_style, [], labels_style, filter_style,
                 _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
                 _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
-                hidden_style, values_style, values_multi, [], [], [])
+                hidden_style, values_style, values_multi, [], [])
     df = pd.json_normalize(TMonWidgets.xapiData)
     df = resolve_actor_name_column(df)
     columns = [{'label': column, 'value': column}
@@ -3993,28 +3980,63 @@ def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=Non
         if isinstance(page, dict) and page.get('id')
         and str(page.get('id')) not in ('home_tab', DefaultDashboard.XAPI_TAB_ID)
     ]
+    if DASHBOARD_DEFINITION:
+        known_targets = {option['value'] for option in tab_options}
+        tab_options.extend(
+            {'label': tab_def.get('title') or tab_def.get('id'),
+             'value': str(tab_def.get('id'))}
+            for tab_def in DASHBOARD_DEFINITION.get('tabs', [])
+            if isinstance(tab_def, dict) and tab_def.get('id')
+            and tab_def.get('id') not in known_targets
+            and tab_def.get('id') != DefaultDashboard.XAPI_TAB_ID
+        )
     selected_values = filter_options(df, column) if column else []
     y_options = ([{'label': COUNT_LABEL, 'value': COUNT_LABEL}] + [
         {'label': column, 'value': column} for column in numeric_columns(df)])
-    preview = []
-    if (floater_mode == 'create' and kind in CHART_TYPES and column):
-        preview_spec = normalise_spec({
-            'type': kind, 'x': column, 'y': y or COUNT_LABEL,
-            'aggregation': aggregation or 'count',
-            'title': title, 'x_label': x_label, 'y_label': y_label,
-        }, df)
-        if preview_spec is not None:
-            preview = [html.H4(I18n.t('visual.preview'),
-                               style={'margin': '12px 0 4px'}),
-                       dcc.Graph(figure=build_chart(df, preview_spec),
-                                 config={'displayModeBar': False})]
     return ([], columns, [], None, [], None,
             _MODAL_HIDDEN, column_style, _MODAL_HIDDEN, _MODAL_HIDDEN,
             labels_style, y_options, labels_style, filter_style,
             _MODAL_VISIBLE if kind in CHART_TYPES else _MODAL_HIDDEN,
             _MODAL_VISIBLE if is_filter else _MODAL_HIDDEN,
             hidden_style, values_style, values_multi,
-            tab_options, selected_values, preview)
+            tab_options, selected_values)
+
+
+@callback(
+    Output('item-preview', 'children'),
+    [
+        Input('edit-floater-mode', 'data'),
+        Input('item-kind', 'value'),
+        Input('item-column', 'value'),
+        Input('item-y', 'value'),
+        Input('item-aggregation', 'value'),
+        Input('item-title', 'value'),
+        Input('item-xlabel', 'value'),
+        Input('item-ylabel', 'value'),
+        Input('lrs-data-version', 'data'),
+    ],
+)
+def render_item_preview(mode, kind, column, y, aggregation, title,
+                        x_label, y_label, lrs_version):
+    """Show the chart built from the current form before it is saved."""
+    if mode != 'create' or kind not in CHART_TYPES or not column:
+        return []
+    df = pd.json_normalize(TMonWidgets.xapiData or [])
+    if df.empty:
+        return []
+    df = resolve_actor_name_column(df)
+    spec = normalise_spec({
+        'type': kind, 'x': column, 'y': y or COUNT_LABEL,
+        'aggregation': aggregation or 'count',
+        'title': title, 'x_label': x_label, 'y_label': y_label,
+    }, df)
+    if spec is None:
+        return []
+    return [
+        html.H4(I18n.t('visual.preview'), style={'margin': '12px 0 4px'}),
+        dcc.Graph(figure=build_chart(df, spec),
+                  config={'displayModeBar': False}),
+    ]
 
 
 @callback(
@@ -4079,8 +4101,8 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         Output('graph-split-counts-data', 'data'),
         Output({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
     ],
-    [Input('config-command', 'data'), Input('t-mon-tabs', 'value'),
-     Input('dashboard-pages', 'data')],
+    [Input('config-command', 'data'), Input('t-mon-tabs', 'value')],
+    [State('dashboard-pages', 'data')],
     prevent_initial_call=True,
 )
 def apply_config_layout(command, tab=None, pages=None):
@@ -4109,35 +4131,17 @@ def apply_config_layout(command, tab=None, pages=None):
         layout = page.get('layout') or {}
     else:
         raise PreventUpdate
-    # A page/config may contain only the layout fields it changed. Returning
-    # no_update for missing values leaves dimensions from the previously open
-    # dashboard in place, so a reload can render the wrong grid. Restore a full
-    # normalized layout, using the legacy dimensions as fallbacks for the
-    # vertical/horizontal controls.
-    layout_name = layout.get('graph-layout', 'one')
-    rows = layout.get('graph-rows', 3)
-    columns = layout.get('graph-columns', 2)
-    vertical_count = layout.get(
-        'graph-vertical-count', rows if layout_name == 'vertical' else 3)
-    horizontal_count = layout.get(
-        'graph-horizontal-count', columns if layout_name == 'horizontal' else 2)
+    legacy = tuple(layout.get(key, no_update) for key in
+                   ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
     raw_counts = layout.get('graph-split-counts', [2, 2])
-    split_counts = list(raw_counts) if isinstance(raw_counts, list) else [2, 2]
-    split_columns = layout.get('graph-split-columns', 2)
-    restored = page_layout_from_controls(
-        layout_name, rows, columns, vertical_count, horizontal_count,
-        split_columns, split_counts)
-    try:
-        restored_page = max(1, int(layout.get('graph-page', 1) or 1))
-    except (TypeError, ValueError):
-        restored_page = 1
-    split_counts = restored['graph-split-counts']
-    return (restored['graph-layout'], restored['graph-rows'],
-            restored['graph-columns'], restored_page,
-            restored['graph-vertical-count'],
-            restored['graph-horizontal-count'],
-            restored['graph-split-columns'], split_counts,
-            split_counts + [no_update] *
+    split_counts = (list(raw_counts) if isinstance(raw_counts, list) else [2, 2])[
+        :MAX_GRAPHS_PER_PAGE]
+    split_columns = min(MAX_GRAPHS_PER_PAGE,
+                        max(1, int(layout.get('graph-split-columns', 2) or 1)))
+    split_counts.extend([2] * (split_columns - len(split_counts)))
+    return (*legacy, layout.get('graph-vertical-count', 3),
+            layout.get('graph-horizontal-count', 2), split_columns,
+            split_counts, split_counts + [no_update] *
             (MAX_GRAPHS_PER_PAGE - len(split_counts)))
 
 
