@@ -93,14 +93,17 @@ def edit_button_style(edit_mode, margin='0'):
 MIN_ACTIVITIES_TO_CHOOSE = 2
 
 def get_value_from_url(url, valueId, urlValuesDelimiter='&'):
-    decoded_string = unquote(url).replace('+', ' ')
-    values=decoded_string.split(urlValuesDelimiter)
-    print(f"{url} - {values}")
-    for val in values:
-        index=val.find(valueId)
-        if index != -1:
-            return val[index+len(valueId):]
-    return None
+    """Read a parameter from a query string or a URL containing one."""
+    from urllib.parse import parse_qs, urlsplit
+
+    raw = str(url or '')
+    parsed = urlsplit(raw)
+    query = parsed.query or (raw if not parsed.scheme and '?' not in raw else '')
+    # Older clients may have concatenated query strings with '?' instead of '&'.
+    query = query.replace('?', '&')
+    key = valueId.rstrip('=')
+    values = parse_qs(query, keep_blank_values=True).get(key)
+    return values[-1] if values else None
 
 def render_homepage_content():
     """The default view before a dashboard tab has been chosen."""
@@ -232,21 +235,13 @@ def render_xapi_data_tab(data_tab, df):
 
 
 def url_output(panel_style, query_string, current_pathname=None):
-    """
-    The URL to publish from the dashboard, or ``no_update`` while it is hidden.
+    """Return a clean query string for the dashboard Location's ``search`` prop.
 
-    The query string is appended to the current pathname so a tab redirect
-    keeps the simlet/session path: ``/simlet/1/session/2/dashboard/ss`` becomes
-    ``/simlet/1/session/2/dashboard/ss?tab=home_tab`` instead of replacing the
-    last path segment with ``tab=home_tab``. Duplicate slashes in the base path
-    are collapsed so ``dashboard//s`` never leaks into the redirect.
+    Keep the pathname and search separate. Writing ``?query`` into a Location's
+    pathname makes subsequent updates append another query marker each time.
     """
     if panel_style == {'display': 'block'}:
-        base = current_pathname.split('?')[0] if current_pathname else ''
-        # Collapse duplicate slashes so ``dashboard//s`` never leaks into the
-        # redirect (e.g. /simlet/1/session/1/dashboard//s?tab=home_tab).
-        base = re.sub(r'/+', '/', base)
-        return base + '?' + query_string
+        return '?' + str(query_string or '').lstrip('?')
     return no_update
 
 
@@ -813,10 +808,11 @@ def update_dashboard_title(style, simlet_name, session_name):
     ],
     Input('output-t-mon', 'style'),
     Input('config-command', 'data'),
-    [State('url-t-mon', 'pathname'), State('url', 'pathname')],
+    [State('url-t-mon', 'pathname'), State('url', 'pathname'),
+     State('url-t-mon', 'search')],
     prevent_initial_call=True,
 )
-def update_tab(style, config_command, stateUrl, app_path=None):
+def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None):
     """Select the tab and restore the dashboard named by the current URL."""
     triggered_prop_id = (dash.callback_context.triggered or [{}])[0].get('prop_id', '')
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
@@ -829,11 +825,12 @@ def update_tab(style, config_command, stateUrl, app_path=None):
         raise PreventUpdate
 
     path = str(stateUrl or app_path or "")
+    search = str(stateSearch or '')
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
     has_dashboard = dashboard_match is not None
     dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
-    requested_tab = get_value_from_url(path, "tab=")
+    requested_tab = get_value_from_url(search or path, "tab=")
     config_command_value = no_update
     parsed = None
 
@@ -2099,7 +2096,7 @@ def filterObjectIdDependingTab(df, value, tab):
 
 @callback(
     [
-        Output('url-t-mon', 'pathname'),
+        Output('url-t-mon', 'search', allow_duplicate=True),
         Output('tabs-content', 'children'),
      ],
      Input('t-mon-tabs', 'value'),
@@ -2140,6 +2137,8 @@ def filterObjectIdDependingTab(df, value, tab):
     # definition's own figure without rewriting the deployed JSON file.
     Input('default-graph-overrides', 'data'),
     State('activity-filter-hidden', 'data'),
+    State('url-t-mon', 'search'),
+    prevent_initial_call='initial_duplicate',
 )
 def update_output(tab, lrs_data_version=None, hidden_activities=None, created_charts=None,
                   panel_style=None, simlet_name=None, session_name=None,
@@ -2149,7 +2148,7 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
                   page_filters=None, dashboard_pages=None,
                   definition_filter_values=None,
                   edit_mode=False, default_overrides=None, current_pathname=None,
-                  current_hidden_activities=None):
+                  current_hidden_activities=None, current_search=None):
     ctx = dash.callback_context
     triggered=ctx.triggered
     triggered_prop_id = ctx.triggered[0]['prop_id']
@@ -2168,7 +2167,11 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
         # next load. Leave the dashboard URL alone in that mode.
         if app_path and '/dashboard/upload' in app_path:
             return no_update
-        return url_output(panel_style, query, current_pathname)
+        if 't-mon-tabs' in triggered_prop_id:
+            # Tab selection itself is the state update; do not write back into
+            # the same Location and trigger a pathname/search feedback cycle.
+            return no_update
+        return url_output(panel_style, query, current_search)
     # Normalize the JSON data to a pandas DataFrame
     if ('t-mon-tabs' in triggered_prop_id or 'lrs-data-version' in triggered_prop_id
             or 'activity-filter-hidden' in triggered_prop_id or 'created-charts' in triggered_prop_id
@@ -2326,10 +2329,10 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             split_columns = arrangement.get('graph-split-columns', 2)
             split_counts = arrangement.get('graph-split-counts', [2, 2])
         elif tab.startswith(PAGE_TAB_PREFIX):
-            # Each custom tab owns its saved layout. While edit mode is active,
-            # the layout controls are the source of truth so changing the layout
-            # choice previews immediately; in view mode, restore the saved page.
-            if not edit_mode:
+            # Each custom tab owns its saved layout. Only a direct layout-choice
+            # change previews the live editor value; other redraws restore the
+            # saved page arrangement even while edit mode remains active.
+            if 'graph-layout.value' not in triggered_prop_id:
                 page = page_by_key(dashboard_pages, tab) or {}
                 arrangement = page.get('layout') or {}
                 graph_layout = arrangement.get('graph-layout', graph_layout)
@@ -2347,15 +2350,14 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
         tab_content = arrange_graphs(
             tab_content, graph_layout, graph_rows, graph_columns, graph_page,
             split_columns, split_counts)
-        # Changing tabs in edit mode must not churn the URL: publishing a new
-        # query string here would re-run the URL sync and drop the tab the
-        # user just chose, which made the dashboard look stuck on the previous
-        # tab.
+        # The pathname is stable; replace the search component with the current
+        # tab state. This also normalizes legacy URLs that accumulated `?tab=`
+        # fragments on every render instead of letting them grow indefinitely.
         if 't-mon-tabs' in triggered_prop_id:
-            published_url = no_update
+            published_search = no_update
         else:
-            published_url = publish_url(new_query_string)
-        return (published_url, tab_content)
+            published_search = publish_url(new_query_string)
+        return (published_search, tab_content)
     else:
         raise PreventUpdate
 
@@ -3668,14 +3670,12 @@ def update_definition_filter_values(values, current):
         Input(NEW_TAB_ADD_ID, 'n_clicks'),
         Input('t-mon-tabs', 'value'),
         Input('page-add', 'n_clicks'),
-        Input('graph-layout', 'value'),
     ],
     [State('edit-mode', 'data')],
 )
 def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                         slot_clicks, filter_clicks, cancel_n, add_n, edit_clicks,
-                        default_edit_clicks, new_tab_n, tab, page_add_n,
-                        layout, enabled):
+                        default_edit_clicks, new_tab_n, tab, page_add_n, enabled):
     """Edit mode and the floater are controlled separately here.
 
     The Edit button only toggles edit mode. The section buttons open their
@@ -3756,13 +3756,6 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
         return open_panel('new-page')
     if clicked('page-add.n_clicks') and int(page_add_n or 0) > 0:
         return close_panel()
-    if clicked('graph-layout.value') and layout in {
-            value for value, _ in GRAPH_LAYOUT_OPTIONS}:
-        # Layout selection is edited in the page panel, which stays open. Chart
-        # rendering reads the live value while edit mode is enabled.
-        return (on, no_update, page_btn_style(on, tab), btn_style(on),
-                tab_style(on), _FLOATER_VISIBLE, 'edit-page',
-                no_update, no_update, no_update)
     if clicked('t-mon-tabs.value'):
         # Visiting a tab never opens the floater.
         return close_panel()

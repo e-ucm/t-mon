@@ -120,13 +120,11 @@ def test_hidden_dashboard_does_not_rewrite_the_url():
     # the current path instead of replacing the last path segment.
     assert TMonWidget.url_output(
         {'display': 'block'}, 'tab=home_tab',
-        '/simlet/1/session/2/dashboard/ss') == (
-        '/simlet/1/session/2/dashboard/ss?tab=home_tab')
-    # An existing query string on the path is replaced, not duplicated.
+        '/simlet/1/session/2/dashboard/ss') == '?tab=home_tab'
+    # Existing search is replaced, not repeatedly appended to the pathname.
     assert TMonWidget.url_output(
         {'display': 'block'}, 'tab=home_tab',
-        '/simlet/1/session/2/dashboard/ss?hidden_activities=x') == (
-        '/simlet/1/session/2/dashboard/ss?tab=home_tab')
+        '/simlet/1/session/2/dashboard/ss?tab=home_tab?tab=grid') == '?tab=home_tab'
 
 
 def _texts(component):
@@ -406,15 +404,29 @@ def test_session_dashboard_has_no_default_tab(monkeypatch):
     value, _ = TMonWidget.update_tab(
         {'display': 'block'}, None,
         '/simlet/1/session/11/dashboard/',
-        '/simlet/1/session/11/dashboard/')
+        '/simlet/1/session/11/dashboard/', '')
     assert value is None
 
     # An explicit `/dashboard/default` opens the default dashboard instead.
     value, _ = TMonWidget.update_tab(
         {'display': 'block'}, None,
         '/simlet/1/session/11/dashboard/default',
-        '/simlet/1/session/11/dashboard/default')
+        '/simlet/1/session/11/dashboard/default', '')
     assert value == 'home_tab'
+
+
+def test_update_tab_reads_search_separately_and_unwinds_repeated_query_markers(monkeypatch):
+    import dash
+
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'output-t-mon.style'}]})())
+    value, _ = TMonWidget.update_tab(
+        {'display': 'block'}, None,
+        '/simlet/1/session/1/dashboard/tt',
+        '/simlet/1/session/1/dashboard/tt',
+        '?tab=home_tab?tab=grid?tab=page%3Ap1')
+    assert value == 'page:p1'
 
 
 def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
