@@ -831,13 +831,24 @@ def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None,
     # full outer path whenever it identifies a SIMVA dashboard.
     outer_path = str(app_path or "")
     internal_path = str(stateUrl or "")
-    path = (outer_path if dashboard_context(outer_path)
-            else internal_path or outer_path)
     search = str(stateSearch or '')
+
+    def named_dashboard(pathname):
+        path_only = str(pathname or "").split("?", 1)[0].split("#", 1)[0]
+        match = re.search(r"/dashboard/([^/?#]+)", path_only)
+        return unquote(match.group(1)) if match else ""
+
+    # The outer browser route identifies the SIMVA user/context; the nested
+    # Location can be the only route that names a dashboard after refresh.
+    # Prefer whichever URL has an explicit dashboard name, while retaining the
+    # outer path for resolving simlet/session storage.
+    dashboard_name = named_dashboard(outer_path) or named_dashboard(internal_path)
+    path = (outer_path if named_dashboard(outer_path)
+            else internal_path if named_dashboard(internal_path)
+            else outer_path or internal_path)
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
     has_dashboard = dashboard_match is not None
-    dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
     requested_tab = (get_value_from_url(search, "tab=")
                      or get_value_from_url(app_search, "tab=")
                      or get_value_from_url(internal_path, "tab=")
@@ -847,10 +858,13 @@ def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None,
 
     if has_dashboard and dashboard_name:
         try:
-            identity = dashboard_context(path)
+            # The outer URL identifies the per-user SIMVA storage location;
+            # the nested URL may be the only one naming the selected dashboard.
+            identity = (dashboard_context(outer_path)
+                        or dashboard_context(internal_path))
             if identity:
-                simlet_id, session_id, dashboard_id = identity
-                parsed = load_dashboard(dashboard_id, simlet_id, session_id)
+                simlet_id, session_id, _ = identity
+                parsed = load_dashboard(dashboard_name, simlet_id, session_id)
             else:
                 parsed = load_named(dashboard_name)
         except (ValueError, OSError):
@@ -889,10 +903,11 @@ def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None,
      Input('dashboard-create-submit', 'n_clicks')],
     [State('dashboard-create-name', 'value'),
      State('dashboard-create-context', 'data'),
-     State('url-t-mon', 'pathname')],
+     State('url-t-mon', 'pathname'),
+     State('simlet-view-tabs', 'value')],
     prevent_initial_call=True,
 )
-def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context, pathname):
+def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context, pathname, tab_type=None):
     triggered = (dash.callback_context.triggered or [{}])[0].get('prop_id', '')
     hidden = {'display': 'none', 'position': 'fixed', 'inset': 0,
               'zIndex': 10000, 'justifyContent': 'center',
@@ -912,6 +927,10 @@ def handle_dashboard_create_modal(add_clicks, cancel_n, submit_n, name, context,
                     simlet_id = parts[1]
                     if len(parts) >= 4 and parts[2] == 'session':
                         session_id = parts[3]
+            # If no session_id from context or pathname, and tab_type is 'sessions',
+            # use 'active' as default to save to sessions/active folder
+            if session_id is None and tab_type == 'sessions':
+                session_id = 'active'
             try:
                 if simlet_id is not None and session_id is not None:
                     save_dashboard(str(name).strip(), build_document(),
@@ -2075,7 +2094,13 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     filters = filters[:MAX_PAGE_FILTERS]
     if dashboard_changed:
         try:
-            identity = dashboard_context(dashboard_pathname or pathname)
+            # The inner dashboard Location can hold a route such as
+            # `/dashboard/default`, while the outer Location carries the
+            # SIMVA identity needed for persistent storage. Try both paths so
+            # edits are still saved when the inner route is present.
+            identity = (dashboard_context(app_path)
+                        or dashboard_context(dashboard_pathname)
+                        or dashboard_context(pathname))
         except (TypeError, ValueError) as error:
             identity = None
             status = f"{I18n.t('dashboard.save_error')}: {error}"

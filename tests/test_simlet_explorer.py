@@ -109,6 +109,19 @@ class _Context:
         self.triggered = [{'prop_id': source}]
 
 
+def test_callback_does_not_write_explorer_query_inside_dashboard(monkeypatch):
+    from dash.exceptions import PreventUpdate
+    import pytest
+
+    monkeypatch.setattr(TMonWidgets, 'accepted_studies', STUDIES)
+    monkeypatch.setattr(dash, 'callback_context', _Context('current-path.children'))
+
+    with pytest.raises(PreventUpdate):
+        Explorer.update_simlet_explorer(
+            'active', '', 'id:asc', [], 9, 0, 0, None, None,
+            '?tab=page%3Ap1', '/simlet/1/session/11/dashboard/default')
+
+
 def test_callback_updates_grid_info_and_url(monkeypatch):
     monkeypatch.setattr(TMonWidgets, 'accepted_studies', STUDIES)
     monkeypatch.setattr(dash, 'callback_context', _Context('simlet-explorer-search.value'))

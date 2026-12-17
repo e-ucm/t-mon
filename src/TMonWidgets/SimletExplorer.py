@@ -275,14 +275,19 @@ def render_simlet_controls(filters, studies):
      Input('simlet-explorer-next', 'n_clicks'),
      Input('current-path', 'children'),
      Input('main-login', 'children')],
-    [State('url', 'search')]
+    [State('url', 'search'), State('url', 'pathname')]
 )
 def update_simlet_explorer(status, search, sort, tags, limit, previous, following,
-                           current_path, main_login, url_search):
+                           current_path, main_login, url_search, pathname=None):
     """Redraw the grid from the controls and publish the state in the URL."""
     # The panel stays in the layout but is hidden once a simlet is open, so
-    # there is no grid to redraw in that state.
+    # there is no grid to redraw in that state. In particular, do not publish
+    # explorer defaults into a dashboard URL: its query string belongs to the
+    # dashboard (for example, the selected tab and filters).
     if status is None and search is None:
+        raise PreventUpdate
+    path_only = str(pathname or '').split('?', 1)[0].split('#', 1)[0].rstrip('/')
+    if '/dashboard' in path_only:
         raise PreventUpdate
 
     filters = parse_simlet_query(url_search)

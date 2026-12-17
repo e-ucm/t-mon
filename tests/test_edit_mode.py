@@ -833,6 +833,41 @@ def test_new_chart_is_inserted_at_clicked_layout_slot(monkeypatch):
     assert [chart.get('position') for chart in charts] == [0, 1, 2]
 
 
+def test_new_chart_persists_when_inner_dashboard_path_has_no_simlet(
+        monkeypatch, tmp_path):
+    from TMonWidgets.PageConfig import load_dashboard
+
+    monkeypatch.setenv('TMON_DASHBOARD_ROOT', str(tmp_path))
+    _ctx(monkeypatch, 'item-add.n_clicks')
+    pages = [{'id': 'p1', 'name': 'Page', 'charts': [], 'filters': []}]
+
+    result = TMonWidget.update_page_state(
+        None, None, None, 1, None, None, {'display': 'block'}, None,
+        None, None, 0, 'page:p1', 'page:p1|0', None, None,
+        'bar', None, 'actor.name', None, None, None,
+        pages, [], [], '/dashboard/default',
+        app_path='/simlet/17/dashboard/default',
+        dashboard_pathname='/dashboard/default',
+        item_title='New graph', item_y=COUNT_LABEL,
+        item_aggregation='count')
+
+    saved = load_dashboard('default', '17')
+    assert result[0][0]['charts'][0]['title'] == 'New graph'
+    assert saved['tabs'][0]['charts'][0]['title'] == 'New graph'
+
+    import dash
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'output-t-mon.style'}]})())
+    selected, command = TMonWidget.update_tab(
+        {'display': 'block'}, None, '/dashboard/default',
+        '/simlet/17/dashboard/default')
+    assert selected == 'page:p1'
+    assert command['config']['tabs'][0]['charts'][0]['title'] == 'New graph'
+    restored_tabs = TMonWidget.dashboard_tab_children(command['config']['tabs'])
+    assert any(tab.value == 'page:p1' for tab in restored_tabs)
+
+
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
     _ctx(monkeypatch, 'item-add.n_clicks')
     original = _spec()
