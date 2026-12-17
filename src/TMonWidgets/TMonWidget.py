@@ -2843,7 +2843,10 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
         import copy
         template = add_slots[-1]
         raw_target = str((getattr(template, 'id', None) or {}).get('index', ''))
-        slot_count = (1 if layout == 'one' else
+        # The one-visualisation layout has no empty cell once a chart occupies
+        # it. Other layouts can still expose vacant cells for additional charts.
+        slot_count = (1 if layout == 'one' and not graphs else
+                      0 if layout == 'one' else
                       page_size if not graphs else max(0, page_size - len(shown)))
         copies = []
         for index in range(slot_count):

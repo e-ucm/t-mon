@@ -323,6 +323,19 @@ def _slots(grid):
             and child.id.get('type') == 'item-add-slot']
 
 
+def test_one_layout_hides_add_slot_when_a_graph_is_present():
+    content = html.Div(html.Div(
+        [html.H3('Visualisations'), dcc.Graph(id='graph-1')]
+        + TMonWidget.render_page_items(pd.DataFrame(), [], [],
+                                       'page:p1', True)))
+
+    grid = TMonWidget.arrange_graphs(content, 'one', 3, 2, 1)
+
+    assert len([child for child in grid.children
+                if isinstance(child, dcc.Graph)]) == 1
+    assert _slots(grid) == []
+
+
 def test_empty_page_shows_one_big_slot_for_one_layout():
     grid = TMonWidget.arrange_graphs(_empty_page_content(), 'one', 3, 2, 1)
     slots = _slots(grid)
@@ -518,7 +531,7 @@ def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
                for link in anchors)
 
 
-def test_custom_page_renders_saved_chart_and_add_slot_without_data(monkeypatch):
+def test_custom_page_renders_saved_chart_without_add_slot_in_one_layout(monkeypatch):
     import dash
 
     # A restored dashboard-page change must redraw its persisted charts even
@@ -536,10 +549,10 @@ def test_custom_page_renders_saved_chart_and_add_slot_without_data(monkeypatch):
         'page:p1', dashboard_pages=pages, edit_mode=True)
 
     assert any(isinstance(node, dcc.Graph) for node in _walk(content))
-    assert any(isinstance(node, html.Button)
-               and isinstance(getattr(node, 'id', None), dict)
-               and node.id.get('type') == 'item-add-slot'
-               for node in _walk(content))
+    assert not any(isinstance(node, html.Button)
+                   and isinstance(getattr(node, 'id', None), dict)
+                   and node.id.get('type') == 'item-add-slot'
+                   for node in _walk(content))
 
 
 def test_imported_page_charts_render_from_saved_page_with_dashboard_url(monkeypatch):
