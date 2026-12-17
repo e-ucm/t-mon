@@ -1165,10 +1165,87 @@ def items_for_key(key, pages, charts, filters):
     return as_list(charts), as_list(filters)
 
 
-def reflow_chart_positions(charts):
-    """Persist each chart's zero-based slot in its owning page's current order."""
+def chart_grid_location(position, layout=None):
+    """Map a zero-based chart slot to its one-based grid row and column."""
+    layout = layout if isinstance(layout, dict) else {}
+    try:
+        position = max(0, int(position))
+    except (TypeError, ValueError):
+        position = 0
+    mode = layout.get('graph-layout', 'one')
+    if mode == 'horizontal':
+        return 1, position + 1
+    if mode == 'grid':
+        try:
+            columns = min(MAX_GRAPHS_PER_PAGE, max(
+                1, int(layout.get('graph-columns', 2))))
+            rows = min(MAX_GRAPHS_PER_PAGE, max(
+                1, int(layout.get('graph-rows', 3))))
+        except (TypeError, ValueError):
+            columns, rows = 2, 3
+        page_size = max(1, rows * columns)
+        local_position = position % page_size
+        return local_position // columns + 1, local_position % columns + 1
+    if mode == 'split':
+        try:
+            counts = [max(0, int(value)) for value in
+                      layout.get('graph-split-counts', [2, 2])]
+        except (TypeError, ValueError):
+            counts = [2, 2]
+        counts = counts or [1]
+        local_position = position % max(1, sum(counts))
+        offset = 0
+        for column, count in enumerate(counts, start=1):
+            if local_position < offset + count:
+                return local_position - offset + 1, column
+            offset += count
+    # The one and vertical layouts place one graph per row.
+    return position + 1, 1
+
+
+def reflow_chart_positions(charts, layout=None):
+    """Persist sequence positions while preserving custom grid coordinates."""
+    result = []
+    for index, chart in enumerate(charts or []):
+        if not isinstance(chart, dict):
+            continue
+        spec = dict(chart, position=index)
+        if not spec.get('row') or not spec.get('column'):
+            row, column = chart_grid_location(index, layout)
+            spec['row'] = row
+            spec['column'] = column
+        normalised = normalise_spec(spec)
+        if normalised is not None:
+            result.append(normalised)
+    return result
+
+
+def swap_chart_positions(charts, source_index, target_index, layout=None):
+    """Swap two chart grid locations and retain their new row/column values."""
+    charts = [dict(chart) for chart in charts or [] if isinstance(chart, dict)]
+    try:
+        source_index, target_index = int(source_index), int(target_index)
+    except (TypeError, ValueError):
+        return reflow_chart_positions(charts)
+    if (source_index == target_index or source_index < 0 or target_index < 0
+            or source_index >= len(charts) or target_index >= len(charts)):
+        return reflow_chart_positions(charts)
+
+    def location(chart, index):
+        try:
+            row, column = int(chart.get('row')), int(chart.get('column'))
+            if row > 0 and column > 0:
+                return row, column
+        except (TypeError, ValueError):
+            pass
+        return chart_grid_location(index, layout)
+
+    source_location = location(charts[source_index], source_index)
+    target_location = location(charts[target_index], target_index)
+    charts[source_index]['row'], charts[source_index]['column'] = target_location
+    charts[target_index]['row'], charts[target_index]['column'] = source_location
     return [normalise_spec(dict(chart, position=index))
-            for index, chart in enumerate(charts or []) if isinstance(chart, dict)]
+            for index, chart in enumerate(charts)]
 
 
 def ordered_charts(charts):
@@ -1356,6 +1433,7 @@ def render_item(spec, index, target, df, is_filter=False, edit_mode=True):
     """One created chart or filter, with its remove and edit buttons."""
     label = 'Filter' if is_filter else describe(spec)
     kind = 'filter' if is_filter else 'chart'
+    drag_enabled = not is_filter and bool(edit_mode) and isinstance(target, str)
     return html.Div([
         html.Div([
             html.Span(label, style={'fontFamily': INTER_FONT, 'fontSize': 13,
@@ -1372,7 +1450,10 @@ def render_item(spec, index, target, df, is_filter=False, edit_mode=True):
                         style=edit_button_style(edit_mode, margin='0 0 5px 4px')),
         ]),
         dcc.Graph(figure=build_chart(df, spec)),
-    ])
+    ], id={'type': 'chart-position', 'index': f'{target}:{index}'},
+       draggable='true' if drag_enabled else 'false',
+       **{'data-chart-index': str(index),
+          'data-chart-target': str(target or '')})
 
 
 def render_add_slot(target, edit_mode=True):
@@ -1388,7 +1469,7 @@ def render_add_slot(target, edit_mode=True):
 
 
 def render_page_items(df, charts, filters, target, edit_mode=True,
-                      show_filters=True):
+                      show_filters=True, layout=None, page_id=None):
     """A page's contents: charts, then one + slot.
 
     Filters are rendered in the dashboard's top bar (render_top_filter_bar),
@@ -1397,7 +1478,19 @@ def render_page_items(df, charts, filters, target, edit_mode=True,
     items = []
     ordered = ordered_charts(charts)
     for index, spec in enumerate(ordered):
-        items.append(render_item(spec, index, target, df, edit_mode=edit_mode))
+        item = render_item(spec, index, target, df, edit_mode=edit_mode)
+        row, column = chart_grid_location(index, layout or {})
+        if isinstance(spec, dict):
+            try:
+                row = max(1, int(spec.get('row', row)))
+                column = max(1, int(spec.get('column', column)))
+            except (TypeError, ValueError):
+                pass
+        # The page title and chart count occupy full-width rows before chart
+        # cells in the outer grid.
+        item.style = {**(getattr(item, 'style', None) or {}),
+                      'gridRow': str(row + 2), 'gridColumn': str(column)}
+        items.append(item)
     items.append(render_add_slot(target, edit_mode))
     return items
 
@@ -1741,7 +1834,8 @@ def _pattern_index(prop_id, suffix):
     prevent_initial_call='initial_duplicate',
 )
 def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
-                      item_remove_n, filter_values, panel_style, config_command,
+                      item_remove_n, filter_values,
+                       panel_style, config_command,
                       # Dash passes every Input before every State. These three
                       # belong here, with the other Inputs, not after the States.
                       tab_remove_clicks, confirm_remove_n, new_tab_n,
@@ -2079,8 +2173,12 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     insert_at = (min(max(position, 0), len(current))
                                  if position is not None else len(current))
                     spec['position'] = insert_at
+                    active_page_for_layout = page_by_key(pages, key) or {}
+                    spec['row'], spec['column'] = chart_grid_location(
+                        insert_at, active_page_for_layout.get('layout') or {})
                     target_charts = reflow_chart_positions(
-                        current[:insert_at] + [spec] + current[insert_at:])
+                        current[:insert_at] + [spec] + current[insert_at:],
+                        active_page_for_layout.get('layout') or {})
                     status = I18n.t('visual.added')
                     dashboard_changed = True
 
@@ -2348,9 +2446,10 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             name = str((page or {}).get('name') or I18n.t('page.unnamed'))
             tab_filters = [spec for _, _, spec in filters_for_tab(
                 tab, dashboard_pages, page_filters)]
+            page_layout = (page or {}).get('layout') or {}
             tab_content = html.Div([html.H3(name)] + render_page_items(
                 chart_df, active_charts, tab_filters, tab, edit_mode,
-                show_filters=False))
+                show_filters=False, layout=page_layout, page_id=tab))
         elif tab == DefaultDashboard.XAPI_TAB_ID:
             # xAPI data table is always available in edit mode so administrators
             # can inspect raw statements. Load the definition directly since
@@ -2836,6 +2935,8 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
             offset += count
     else:
         children.extend(shown)
+    if layout != 'split':
+        grid['gridAutoFlow'] = 'row'
     if add_slots:
         # Empty layouts expose one + per visible cell. Once charts exist, only
         # show available cells: a full vertical layout with all rows occupied
@@ -3469,6 +3570,7 @@ TMonBody=html.Div([
     html.Div(id='output-t-mon', style={'display': 'none'}, children=[
         dcc.Store(id='activity-filter-hidden', data=[]),
         dcc.Store(id='created-charts', data=[]),
+        dcc.Store(id='chart-position-drop', data=None),
         # Edit mode and the item/tab being changed. They are transient UI state:
         # only the mutations they enable are saved in an ADR 0015 configuration.
         dcc.Store(id='edit-mode', data=False),
@@ -4367,8 +4469,70 @@ def persist_page_layout(layout, rows, columns, vertical_count,
     updated_page['layout'] = page_layout_from_controls(
         layout, rows, columns, vertical_count, horizontal_count, split_columns,
         split_counts or split_counts_data)
-    updated_page['charts'] = reflow_chart_positions(updated_page.get('charts') or [])
+    updated_page['charts'] = reflow_chart_positions(
+        updated_page.get('charts') or [], updated_page.get('layout') or {})
 
+    try:
+        identity = dashboard_context(pathname)
+        if identity is None:
+            raise ValueError('Dashboard URL does not identify a SIMVA dashboard.')
+        simlet_id, session_id, dashboard_id = identity
+        document = load_dashboard(dashboard_id, simlet_id, session_id) or build_document()
+        document['tabs'] = updated_pages
+        document['active_tab'] = tab
+        document['default_graph_overrides'] = default_overrides or document.get(
+            'default_graph_overrides', {})
+        document['hidden_activities'] = list(hidden or document.get(
+            'hidden_activities', []))
+        save_dashboard(dashboard_id, document, simlet_id, session_id)
+        status = I18n.t('dashboard.saved')
+    except (OSError, TypeError, ValueError) as error:
+        status = f"{I18n.t('dashboard.save_error')}: {error}"
+    return updated_pages, status
+
+
+@callback(
+    [
+        Output('dashboard-pages', 'data', allow_duplicate=True),
+        Output('dashboard-save-status', 'children', allow_duplicate=True),
+    ],
+    Input('chart-position-drop', 'data'),
+    [
+        State('dashboard-pages', 'data'),
+        State('t-mon-tabs', 'value'),
+        State('url', 'pathname'),
+        State('default-graph-overrides', 'data'),
+        State('activity-filter-hidden', 'data'),
+        State('edit-mode', 'data'),
+    ],
+    prevent_initial_call=True,
+)
+def persist_chart_position_drop(drop, pages, tab, pathname, default_overrides, hidden,
+                                edit_mode=False):
+    """Swap dragged chart positions and persist the updated page document."""
+    if not edit_mode or not isinstance(drop, dict) or not isinstance(tab, str):
+        raise PreventUpdate
+    target = str(drop.get('target') or '')
+    if target != tab or not target.startswith(PAGE_TAB_PREFIX):
+        raise PreventUpdate
+
+    updated_pages = [dict(page) for page in pages or []
+                     if isinstance(page, dict)]
+    page = page_by_key(updated_pages, target)
+    if page is None:
+        raise PreventUpdate
+    charts = ordered_charts(page.get('charts') or [])
+    try:
+        source = int(drop.get('source'))
+        destination = int(drop.get('destination'))
+    except (TypeError, ValueError):
+        raise PreventUpdate
+    if source == destination or min(source, destination) < 0 \
+            or max(source, destination) >= len(charts):
+        raise PreventUpdate
+
+    page['charts'] = swap_chart_positions(
+        charts, source, destination, page.get('layout') or {})
     try:
         identity = dashboard_context(pathname)
         if identity is None:

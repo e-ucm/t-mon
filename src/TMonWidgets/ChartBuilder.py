@@ -186,6 +186,15 @@ def normalise_spec(spec, df=None):
         position = None
     if position is not None and position >= 0:
         spec["position"] = position
+    # Grid coordinates are persisted independently from sequence order so a
+    # user can rearrange charts without changing the page's layout settings.
+    for key in ("row", "column"):
+        try:
+            coordinate = int(original.get(key))
+        except (TypeError, ValueError):
+            coordinate = None
+        if coordinate is not None and coordinate >= 1:
+            spec[key] = coordinate
     # Only labels actually written by a user are kept. An absent label must not appear
     # in the spec, so old links, configs and test expectations keep their short shape.
     for key in LABEL_KEYS:

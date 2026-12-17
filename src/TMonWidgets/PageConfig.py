@@ -79,6 +79,35 @@ def _clean_overrides(value):
     return overrides
 
 
+def _chart_location(position, layout):
+    """Return a chart's one-based grid location for a page layout."""
+    mode = (layout or {}).get('graph-layout', 'one')
+    if mode == 'horizontal':
+        return 1, position + 1
+    if mode == 'grid':
+        try:
+            columns = max(1, int((layout or {}).get('graph-columns', 2)))
+            rows = max(1, int((layout or {}).get('graph-rows', 3)))
+        except (TypeError, ValueError):
+            columns, rows = 2, 3
+        local = position % max(1, columns * rows)
+        return local // columns + 1, local % columns + 1
+    if mode == 'split':
+        try:
+            counts = [max(0, int(value)) for value in
+                      (layout or {}).get('graph-split-counts', [2, 2])]
+        except (TypeError, ValueError):
+            counts = [2, 2]
+        counts = counts or [1]
+        local = position % max(1, sum(counts))
+        offset = 0
+        for column, count in enumerate(counts, start=1):
+            if local < offset + count:
+                return local - offset + 1, column
+            offset += count
+    return position + 1, 1
+
+
 def build_document(charts=None, filters=None, pages=None, layout=None,
                    header=None, hidden=None, active_tab=None,
                    default_graph_overrides=None):
@@ -112,8 +141,14 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
         # current arrangement follows those items into that tab only.
         if legacy_layout and not owner.get("layout"):
             owner["layout"] = dict(legacy_layout)
-        owner["charts"] = [dict(chart, position=index) for index, chart in enumerate(
-            list(owner.get("charts") or []) + extra_charts)]
+        owner_layout = owner.get('layout') if isinstance(owner.get('layout'), dict) else {}
+        owner_charts = list(owner.get('charts') or []) + extra_charts
+        owner["charts"] = [
+            dict(chart,
+                 row=chart.get('row') or _chart_location(index, owner_layout)[0],
+                 column=chart.get('column') or _chart_location(index, owner_layout)[1],
+                 position=index)
+            for index, chart in enumerate(owner_charts)]
         owner["filters"] = list(owner.get("filters") or []) + extra_filters
     return {
         "version": FORMAT_VERSION,
@@ -177,11 +212,14 @@ def _clean_pages(value, layout=None):
         if not identifier or not name or identifier in seen_ids:
             continue
         charts = _clean_charts(page.get("charts") or [])
-        # Position is a stable zero-based slot in this tab's chart sequence.
-        # The renderer maps that sequence into the selected layout, so changing
-        # a layout reflows charts without losing their order.
+        # Position is a stable zero-based slot; row/column preserve the visual
+        # grid location and are inferred for older documents.
+        raw_layout = page.get("layout") if isinstance(page.get("layout"), dict) else {}
         for position, chart in enumerate(charts):
             chart["position"] = position
+            row, column = _chart_location(position, raw_layout)
+            chart.setdefault('row', row)
+            chart.setdefault('column', column)
         raw_layout = page.get("layout") if isinstance(page.get("layout"), dict) else {}
         cleaned = {
             "id": identifier,
