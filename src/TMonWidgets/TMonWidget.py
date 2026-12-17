@@ -1767,7 +1767,15 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     """
     triggered = dash.callback_context.triggered
     triggered_prop_ids = [entry.get('prop_id', '') for entry in triggered]
-    triggered_prop_id = triggered_prop_ids[0] if triggered_prop_ids else ''
+    item_add_prop_id = next(
+        (prop_id for prop_id in triggered_prop_ids
+         if prop_id.startswith('item-add.')), '')
+    item_add_triggered = bool(item_add_prop_id)
+    # Dash may report multiple changed inputs in one callback request. Make the
+    # submit button the active event when it is among them so chart creation is
+    # not shadowed by another simultaneous UI update.
+    triggered_prop_id = (item_add_prop_id or
+                         (triggered_prop_ids[0] if triggered_prop_ids else ''))
     page_add_triggered = any('page-add.n_clicks' in prop_id
                               for prop_id in triggered_prop_ids)
     config_command_triggered = any('config-command.data' in prop_id
@@ -1779,8 +1787,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     # used only while saving a created/edited item, since it may refer to the
     # filter's owner even when displayed on a different tab.
     key = page_key(tab)
-    if ('item-add' in triggered_prop_id and int(item_add_n or 0) > 0
-            and target is not None):
+    if item_add_triggered and int(item_add_n or 0) > 0 and target is not None:
         target_page = str(target).rsplit('|', 1)[0]
         key = page_key(target_page) or key
     target_charts, target_filters = items_for_key(key, pages, charts, filters)
@@ -1940,7 +1947,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                     target_filters = owner_filters
                 status = I18n.t('visual.added')
                 dashboard_changed = True
-    elif ('item-add' in triggered_prop_id and int(item_add_n or 0) > 0
+    elif (item_add_triggered and int(item_add_n or 0) > 0
           and not _default_edit_key(item_edit_index)):
         # A default graph is edited into the override store, not into the page's
         # charts, so this writer leaves the stores exactly as they were.
@@ -3969,9 +3976,16 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
                 tab_style(on), _FLOATER_HIDDEN, None, None, None, None)
 
     if clicked('edit-toggle.n_clicks'):
-        if int(edit_n or 0) <= 0:
+        try:
+            click_count = int(edit_n or 0)
+        except (TypeError, ValueError):
+            click_count = 0
+        if click_count <= 0:
             raise PreventUpdate
-        on = not on
+        # The click counter is the authoritative toggle state. The edit-mode
+        # Store can be stale if a tab-value redraw raced this request; toggling
+        # the stale State would make the Edit button appear to do nothing.
+        on = bool(click_count % 2)
         return (on,
                 I18n.t('edit.mode.disable' if on else 'edit.mode.enable'),
                 page_btn_style(on, tab), btn_style(on),
@@ -3985,8 +3999,12 @@ def toggle_edit_floater(edit_n, close_n, page_n, config_n,
     if clicked('page-add.n_clicks') and int(page_add_n or 0) > 0:
         return close_panel()
     if clicked('t-mon-tabs.value'):
-        # Visiting a tab never opens the floater.
-        return close_panel()
+        # Visiting a tab only closes the floater. Do not write edit-mode from
+        # this callback: tab children are rebuilt when edit-mode changes, and
+        # the resulting tab-value event can race the original Edit click with
+        # a stale State value and immediately turn edit mode back off.
+        return (no_update, no_update, no_update, no_update, no_update,
+                _FLOATER_HIDDEN, None, None, None, None)
     if clicked('edit-page-button.n_clicks') and int(page_n or 0) > 0:
         return open_panel('edit-page')
     if clicked('edit-config-button.n_clicks') and int(config_n or 0) > 0:

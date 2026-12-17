@@ -184,7 +184,7 @@ def test_edit_toggle_only_switches_edit_mode(monkeypatch):
     assert edit is None
 
     result = TMonWidget.toggle_edit_floater(
-        1, 0, 0, 0, [], [], 0, 0, [], [], 0, None, 0, True)
+        2, 0, 0, 0, [], [], 0, 0, [], [], 0, None, 0, True)
     enabled, label, page_style, config_style, \
         tab_style, floater_style, mode, target, edit, kind = result
     assert enabled is False
@@ -192,6 +192,15 @@ def test_edit_toggle_only_switches_edit_mode(monkeypatch):
     assert tab_style['display'] == 'none'
     assert floater_style['display'] == 'none'
     assert mode is None
+
+
+def test_tab_change_does_not_reset_edit_mode(monkeypatch):
+    _ctx(monkeypatch, 't-mon-tabs.value')
+    result = TMonWidget.toggle_edit_floater(
+        0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p1', 0, True)
+    assert result[0] is no_update
+    assert result[4] is no_update
+    assert result[5]['display'] == 'none'
 
 
 def test_close_only_closes_the_floater(monkeypatch):
@@ -316,7 +325,7 @@ def test_switching_tabs_does_not_show_the_floater(monkeypatch):
     _ctx(monkeypatch, 't-mon-tabs.value')
     result = TMonWidget.toggle_edit_floater(
         0, 0, 0, 0, [], [], 0, 0, [], [], 0, 'page:p2', 0, True)
-    assert result[0] is True  # edit mode unchanged
+    assert result[0] is no_update  # tab event must not race a mode toggle
     assert result[5]['display'] == 'none'
     assert result[6] is None
 
@@ -866,6 +875,27 @@ def test_new_chart_persists_when_inner_dashboard_path_has_no_simlet(
     assert command['config']['tabs'][0]['charts'][0]['title'] == 'New graph'
     restored_tabs = TMonWidget.dashboard_tab_children(command['config']['tabs'])
     assert any(tab.value == 'page:p1' for tab in restored_tabs)
+
+
+def test_item_add_event_is_not_shadowed_by_other_triggered_inputs(monkeypatch):
+    class Context:
+        triggered = [
+            {'prop_id': 'edit-floater-mode.data'},
+            {'prop_id': 'item-add.n_clicks'},
+        ]
+
+    monkeypatch.setattr(dash, 'callback_context', Context())
+    pages = [{'id': 'p1', 'name': 'Page', 'charts': [], 'filters': []}]
+    result = TMonWidget.update_page_state(
+        None, None, None, 1, None, None, {'display': 'block'}, None,
+        None, None, 0, 'page:p1', 'page:p1|0', None, None,
+        'bar', None, 'actor.name', None, None, None,
+        pages, [], [], None,
+        item_title='Created despite simultaneous UI update',
+        item_y=COUNT_LABEL, item_aggregation='count')
+
+    assert result[0][0]['charts'][0]['title'] == (
+        'Created despite simultaneous UI update')
 
 
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
