@@ -85,7 +85,8 @@ def test_config_documents_keep_labels_on_the_active_tab():
     page = {"id": "page-1", "name": "Page", "charts": [], "filters": []}
     document = build_document(charts=[spec], pages=[page], active_tab="page:page-1")
     parsed = parse_document(serialize(document))
-    assert parsed['tabs'][0]['charts'] == [{**spec, 'position': 0}]
+    assert parsed['tabs'][0]['charts'] == [
+        {**spec, 'position': 0, 'row': 1, 'column': 1}]
 
 
 # --- layout exposes edit-mode controls ------------------------------------
@@ -910,6 +911,41 @@ def test_item_add_event_is_not_shadowed_by_other_triggered_inputs(monkeypatch):
 
     assert result[0][0]['charts'][0]['title'] == (
         'Created despite simultaneous UI update')
+
+
+def test_drag_drop_swaps_chart_grid_cells_and_saves_page(monkeypatch):
+    from dash.exceptions import PreventUpdate
+
+    pages = [{'id': 'p1', 'name': 'Page',
+              'layout': {'graph-layout': 'grid', 'graph-rows': 2,
+                         'graph-columns': 2},
+              'charts': [
+                  {**_spec(title='First'), 'position': 0, 'row': 1, 'column': 1},
+                  {**_spec(title='Second'), 'position': 1, 'row': 1, 'column': 2},
+              ], 'filters': []}]
+    saved = {}
+    monkeypatch.setattr(TMonWidget, 'dashboard_context',
+                        lambda pathname: ('17', None, 'default'))
+    monkeypatch.setattr(TMonWidget, 'load_dashboard',
+                        lambda *args: {'version': 1, 'tabs': pages})
+    monkeypatch.setattr(TMonWidget, 'save_dashboard',
+                        lambda dashboard, document, simlet, session:
+                        saved.update(document=document))
+
+    updated, status = TMonWidget.persist_chart_position_drop(
+        {'target': 'page:p1', 'source': 0, 'destination': 1},
+        pages, 'page:p1', '/simlet/17/dashboard/default', {}, [], True)
+
+    charts = updated[0]['charts']
+    assert [(chart['row'], chart['column']) for chart in charts] == [(1, 2), (1, 1)]
+    assert [(chart['row'], chart['column']) for chart in
+            saved['document']['tabs'][0]['charts']] == [(1, 2), (1, 1)]
+    assert status == I18n.t('dashboard.saved')
+
+    with pytest.raises(PreventUpdate):
+        TMonWidget.persist_chart_position_drop(
+            {'target': 'page:p1', 'source': 0, 'destination': 1},
+            pages, 'page:p1', '/simlet/17/dashboard/default', {}, [], False)
 
 
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):

@@ -141,14 +141,8 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
         # current arrangement follows those items into that tab only.
         if legacy_layout and not owner.get("layout"):
             owner["layout"] = dict(legacy_layout)
-        owner_layout = owner.get('layout') if isinstance(owner.get('layout'), dict) else {}
-        owner_charts = list(owner.get('charts') or []) + extra_charts
-        owner["charts"] = [
-            dict(chart,
-                 row=chart.get('row') or _chart_location(index, owner_layout)[0],
-                 column=chart.get('column') or _chart_location(index, owner_layout)[1],
-                 position=index)
-            for index, chart in enumerate(owner_charts)]
+        owner["charts"] = [dict(chart, position=index) for index, chart in enumerate(
+            list(owner.get("charts") or []) + extra_charts)]
         owner["filters"] = list(owner.get("filters") or []) + extra_filters
     return {
         "version": FORMAT_VERSION,
@@ -212,15 +206,13 @@ def _clean_pages(value, layout=None):
         if not identifier or not name or identifier in seen_ids:
             continue
         charts = _clean_charts(page.get("charts") or [])
-        # Position is a stable zero-based slot; row/column preserve the visual
-        # grid location and are inferred for older documents.
+        # Keep explicit positions as well as assigning defaults to older specs.
         raw_layout = page.get("layout") if isinstance(page.get("layout"), dict) else {}
         for position, chart in enumerate(charts):
             chart["position"] = position
             row, column = _chart_location(position, raw_layout)
             chart.setdefault('row', row)
             chart.setdefault('column', column)
-        raw_layout = page.get("layout") if isinstance(page.get("layout"), dict) else {}
         cleaned = {
             "id": identifier,
             "name": name[:80],

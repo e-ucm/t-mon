@@ -1203,17 +1203,16 @@ def chart_grid_location(position, layout=None):
     return position + 1, 1
 
 
-def reflow_chart_positions(charts, layout=None):
-    """Persist sequence positions while preserving custom grid coordinates."""
+def reflow_chart_positions(charts, layout=None, reset_grid=False):
+    """Persist sequence positions and, when requested, recalculate grid cells."""
     result = []
     for index, chart in enumerate(charts or []):
         if not isinstance(chart, dict):
             continue
         spec = dict(chart, position=index)
-        if not spec.get('row') or not spec.get('column'):
+        if reset_grid or not spec.get('row') or not spec.get('column'):
             row, column = chart_grid_location(index, layout)
-            spec['row'] = row
-            spec['column'] = column
+            spec['row'], spec['column'] = row, column
         normalised = normalise_spec(spec)
         if normalised is not None:
             result.append(normalised)
@@ -1486,10 +1485,14 @@ def render_page_items(df, charts, filters, target, edit_mode=True,
                 column = max(1, int(spec.get('column', column)))
             except (TypeError, ValueError):
                 pass
-        # The page title and chart count occupy full-width rows before chart
-        # cells in the outer grid.
+        # The title and count label occupy the first two rows of the outer grid.
+        grid_row = row + 2
         item.style = {**(getattr(item, 'style', None) or {}),
-                      'gridRow': str(row + 2), 'gridColumn': str(column)}
+                      'gridRow': str(grid_row), 'gridColumn': str(column),
+                      'gridArea': f'{grid_row} / {column}'}
+        if isinstance(item.id, dict):
+            item.id = {'type': 'chart-position',
+                       'index': f'{target}:{index}'}
         items.append(item)
     items.append(render_add_slot(target, edit_mode))
     return items
@@ -1994,8 +1997,10 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         if len(parts) == 2 and parts[0] == 'chart':
             index = int(parts[1])
             if 0 <= index < len(target_charts):
+                page_layout = (page_by_key(pages, key) or {}).get('layout') or {}
                 target_charts = reflow_chart_positions(
-                    target_charts[:index] + target_charts[index + 1:])
+                    target_charts[:index] + target_charts[index + 1:],
+                    page_layout, reset_grid=True)
                 status = I18n.t('visual.added')
                 dashboard_changed = True
         elif len(parts) >= 3 and parts[-2] == 'filter':
@@ -2178,7 +2183,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                         insert_at, active_page_for_layout.get('layout') or {})
                     target_charts = reflow_chart_positions(
                         current[:insert_at] + [spec] + current[insert_at:],
-                        active_page_for_layout.get('layout') or {})
+                        active_page_for_layout.get('layout') or {}, reset_grid=True)
                     status = I18n.t('visual.added')
                     dashboard_changed = True
 
@@ -2937,6 +2942,8 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
         children.extend(shown)
     if layout != 'split':
         grid['gridAutoFlow'] = 'row'
+        grid['gridTemplateRows'] = 'auto auto'
+
     if add_slots:
         # Empty layouts expose one + per visible cell. Once charts exist, only
         # show available cells: a full vertical layout with all rows occupied
@@ -4470,7 +4477,8 @@ def persist_page_layout(layout, rows, columns, vertical_count,
         layout, rows, columns, vertical_count, horizontal_count, split_columns,
         split_counts or split_counts_data)
     updated_page['charts'] = reflow_chart_positions(
-        updated_page.get('charts') or [], updated_page.get('layout') or {})
+        updated_page.get('charts') or [], updated_page.get('layout') or {},
+        reset_grid=True)
 
     try:
         identity = dashboard_context(pathname)
