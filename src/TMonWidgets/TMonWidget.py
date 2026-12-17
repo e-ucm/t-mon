@@ -2431,7 +2431,7 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             graph_columns = horizontal_count
         tab_content = arrange_graphs(
             tab_content, graph_layout, graph_rows, graph_columns, graph_page,
-            split_columns, split_counts)
+            split_columns, split_counts, edit_mode=bool(edit_mode))
         # The pathname is stable; replace the search component with the current
         # tab state. This also normalizes legacy URLs that accumulated `?tab=`
         # fragments on every render instead of letting them grow indefinitely.
@@ -2758,7 +2758,7 @@ def _is_add_slot(item):
 
 
 def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
-                   split_counts=None):
+                   split_counts=None, edit_mode=True):
     """
     Lay out a tab's graphs and show at most twelve of them per page.
 
@@ -2857,10 +2857,9 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
                          'index': f"{raw_target}|{position}" if slot_count > 1
                          else raw_target}
             style = dict(button.style or {})
-            if not graphs:
-                # An empty new page shows its slots even before edit mode.
-                style['display'] = 'block'
-            elif not slot_count:
+            if not edit_mode:
+                # Empty pages stay blank in view mode; expose the slot only
+                # when edit mode is enabled.
                 style['display'] = 'none'
             if not graphs or (columns_n == 1 and slot_count == 1):
                 # A new page, or a single-column layout, gets a full-cell
@@ -4345,14 +4344,20 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
         State('url', 'pathname'),
         State('default-graph-overrides', 'data'),
         State('activity-filter-hidden', 'data'),
+        State('edit-floater-mode', 'data'),
     ],
     prevent_initial_call=True,
 )
 def persist_page_layout(layout, rows, columns, vertical_count,
                         horizontal_count, split_columns, split_counts,
                         tab, pages, split_counts_data, pathname,
-                        default_overrides, hidden):
+                        default_overrides, hidden, floater_mode=None):
     """Persist layout changes only on the selected custom tab and reindex its charts."""
+    if floater_mode == 'new-page':
+        # These controls are shared by every page. While composing a new page,
+        # their changes are a draft for that page and must not mutate the page
+        # currently selected behind the floater.
+        raise PreventUpdate
     page = page_by_key(pages, tab) if isinstance(tab, str) else None
     if page is None or layout not in {value for value, _ in GRAPH_LAYOUT_OPTIONS}:
         raise PreventUpdate

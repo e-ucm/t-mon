@@ -477,6 +477,20 @@ def test_layout_change_reflows_charts_only_on_the_active_tab(monkeypatch):
     assert status == I18n.t('dashboard.saved')
 
 
+def test_new_page_layout_draft_does_not_persist_to_current_page(monkeypatch):
+    from dash.exceptions import PreventUpdate
+
+    pages = [{'id': 'current', 'name': 'Current', 'charts': [], 'filters': [],
+              'layout': {'graph-layout': 'vertical', 'graph-rows': 4}}]
+
+    with pytest.raises(PreventUpdate):
+        TMonWidget.persist_page_layout(
+            'grid', 2, 3, 4, 5, 2, [2, 2], 'page:current', pages, [2, 2],
+            '/simlet/17/dashboard/default', {}, [], floater_mode='new-page')
+
+    assert pages[0]['layout'] == {'graph-layout': 'vertical', 'graph-rows': 4}
+
+
 def test_edit_page_layout_selection_comes_from_that_page(monkeypatch):
     _ctx(monkeypatch, 'edit-floater-mode.data')
     page = {'id': 'p1', 'name': 'Vertical page', 'charts': [], 'filters': [],

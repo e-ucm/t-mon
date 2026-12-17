@@ -336,13 +336,24 @@ def test_one_layout_hides_add_slot_when_a_graph_is_present():
     assert _slots(grid) == []
 
 
-def test_empty_page_shows_one_big_slot_for_one_layout():
-    grid = TMonWidget.arrange_graphs(_empty_page_content(), 'one', 3, 2, 1)
+def test_empty_page_shows_one_big_slot_for_one_layout_in_edit_mode():
+    content = html.Div(html.Div(
+        [html.H3('My page')] + TMonWidget.render_page_items(
+            pd.DataFrame(), [], [], 'page:p1', True)))
+    grid = TMonWidget.arrange_graphs(content, 'one', 3, 2, 1)
     slots = _slots(grid)
     assert len(slots) == 1
     assert slots[0].style['display'] == 'block'
     assert slots[0].style['width'] == '100%'
     assert slots[0].style['height'] == '180px'
+
+
+def test_empty_page_hides_add_slot_outside_edit_mode():
+    grid = TMonWidget.arrange_graphs(_empty_page_content(), 'one', 3, 2, 1)
+    slots = _slots(grid)
+    assert len(slots) == 1
+    assert slots[0].style['display'] == 'none'
+    assert grid.children[0].children == 'My page'
 
 
 def test_title_spans_the_grid_above_a_four_slot_layout():
